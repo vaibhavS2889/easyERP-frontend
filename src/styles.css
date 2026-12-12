@@ -266,6 +266,7 @@ tr.row-bad td { background: #fff8f8; }
   .span-2 { grid-column: auto; }
   .content { padding: 16px; }
   .topbar-select select { min-width: 0; width: 100%; }
+  .table-scroll td, .table-scroll th { white-space: nowrap; }
 }
 @media print {
   .no-print, .sidebar, .topbar, .toasts, .tabs button:not(.active) { display: none !important; }

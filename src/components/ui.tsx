@@ -46,7 +46,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
       <div className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="modal-body">{children}</div>
       </div>
@@ -198,14 +198,14 @@ export function LinesEditor({ s, lines, onChange, partyId, priceKey, warehouseId
                 <td className="num"><input type="number" min={0} step="0.01" value={l.rate || ''} onChange={(e) => set(i, { rate: Number(e.target.value) })} aria-label="Rate" /></td>
                 <td className="num">{l.gstRate}%</td>
                 <td className="num">{money(l.qty * l.rate)}</td>
-                <td><button className="icon-btn" onClick={() => onChange(lines.filter((_, j) => j !== i))} aria-label="Remove line">×</button></td>
+                <td><button type="button" className="icon-btn" onClick={() => onChange(lines.filter((_, j) => j !== i))} aria-label="Remove line">×</button></td>
               </tr>
             );
           })}
         </tbody>
       </table>
       <div className="lines-foot">
-        <button className="btn ghost sm" onClick={() => onChange([...lines, { itemId: '', qty: 1, rate: 0, gstRate: 18 }])}>+ Add line</button>
+        <button type="button" className="btn ghost sm" onClick={() => onChange([...lines, { itemId: '', qty: 1, rate: 0, gstRate: 18 }])}>+ Add line</button>
         <TaxBox t={t} />
       </div>
     </div>
