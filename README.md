@@ -1,50 +1,58 @@
-# easyERP — frontend prototype
+# easyERP — frontend
 
-A working, clickable prototype of the multi-industry ERP described in the *ERP Platform: Cofounder Sign-off Document*. It covers the **Release 1 scope** from section 6, seeded with six months of history for a metal products manufacturer (the candidate pilot vertical).
+A working web app for [easyERP-backend](https://github.com/vaibhavS2889/easyERP-backend), the REST API (Express, Prisma, PostgreSQL). It covers everything the API serves today:
 
-Everything runs in the browser. There is no backend yet: data is stored in `localStorage`, under a separate key per company, standing in for the row-level tenant isolation the real backend will enforce.
+| Area | What you can do | API |
+| --- | --- | --- |
+| Sign in | Email and password, refresh-token rotation, automatic sign-out when a session is revoked | `/auth/*` |
+| Dashboard | Stock value at cost, active products, low stock, movements in the last 7 days; stock in vs out per day; value by warehouse and category; recent movements | products, stock, low stock, movements |
+| Stock | On hand per product and warehouse, filters, low-stock list with a one-click **Receive** | `/inventory/stock`, `/inventory/stock/low` |
+| Movements | The append-only ledger with filters by type, product, warehouse and date; record receipts, issues, transfers and stock counts. Shows on-hand before you post, and the API's insufficient-stock answer | `/inventory/movements` |
+| Products | Search, category and status filters; create, edit, deactivate and reactivate; product page with stock by warehouse and history | `/inventory/products` |
+| Warehouses | Create, edit, deactivate (refused while it holds stock) | `/inventory/warehouses` |
+| Users | Admins create users, change role, reset passwords, deactivate; managers can view | `/users` |
+| My profile | Change name and password (signs out everywhere) | `/users/me`, `/auth/change-password` |
+
+What each role sees follows the backend's rules: **Admin** everything; **Manager** inventory management, stock counts and the user list; **Employee** inventory, receipts, issues and transfers. Buttons a role cannot use are locked, and the API enforces the same rules.
+
+Release 1 modules the backend doesn't serve yet (sales, purchase, accounts and GST, approvals, customisation, import, audit trail) are listed in the sidebar under **Planned**.
 
 ## Run it
 
 ```bash
 npm install
-npm run dev          # http://localhost:5173
-npm test             # engine and GST tests
-npm run build        # production build in dist/
-npm run build:single # one self-contained dist/index.html, easy to share
+npm run dev     # http://localhost:5173
+npm test        # API contract tests against the built-in demo server
+npm run build   # production build in dist/
 ```
 
-## What you can do
+### Choosing the server
 
-| Area | In the prototype |
-|---|---|
-| Dashboard | Month-to-date sales, receivables and overdue, payables, cash, stock value, 30-day profit; sales vs purchases chart; ageing; top customers; low stock; work queue; activity |
-| Sales | Quotation → order → delivery → GST invoice → receipt. CGST+SGST or IGST chosen from the customer's state. Printable tax invoice with HSN summary and amount in words. UPI payment link |
-| Purchase | Requisition → PO → approval → goods receipt with batch/heat no. → bill with three-way match (variance posted) → payment |
-| Inventory | Stock by warehouse, stock ledger, batches, transfers, counts/adjustments, weighted-average cost, reorder alerts |
-| Accounts & GST | Auto-posted double-entry journals, trial balance, P&L, balance sheet, receivables/payables ageing, GSTR-1 (B2B/B2C/HSN) and GSTR-3B summaries, manual journals, period lock, CSV export |
-| Approvals | Threshold rules by document and amount; approve/reject with comments |
-| Customise | Custom fields on items, parties and orders (shown in forms and lists); approval rules; invoice print template; document numbering. Shows the five customisation levels from section 7 |
-| Data import | Paste or upload CSV for customers, vendors and items (Tally/Excel layout), row-by-row validation before import |
-| Platform | Two demo tenants, four roles (Owner, Accountant, Sales, Store) with module and action permissions, plan limits (Starter/Business/Pro), full audit trail |
+- **Demo data (default).** With no API configured, the app uses a built-in demo server that implements the same routes, validation, roles, error codes and seed data as easyERP-backend, and keeps its data in the browser. Use it to click through without running anything.
+- **Live API.** Set `VITE_API_URL` at build time (see `.env.example`), or on the sign-in screen choose **Server → Change**, enter the backend's base URL, and **Test connection**. The backend's `CORS_ORIGIN` must allow the frontend's origin.
 
-Use the **Signed in as** menu at the top right to switch roles and see permissions change. Use **Company (tenant)** to switch between the two demo companies. **Settings → Reset demo data** regenerates the history.
+To run against a local backend: in easyERP-backend run `docker compose up -d db`, `npm run db:migrate`, `npm run db:seed` and `npm run dev`, then point the frontend at `http://localhost:4000`. The seed's test accounts are listed on the sign-in screen.
+
+### Contract tests
+
+`src/api/__tests__/contract.test.ts` checks sign-in, permissions, validation messages, decimal handling, every movement type, insufficient stock, warehouse closing, admin self-protection and refresh-token reuse. They always run against the demo server; with `API_URL` set they also run against a real backend (seeded with `SEED_DEMO=true`; they add test products and warehouses):
+
+```bash
+API_URL=http://localhost:4000 npm test
+```
 
 ## Structure
 
 ```
-src/lib/engine.ts   Posting engine: every action validates, then moves documents,
-                    stock ledger and balanced journals together. GST, permissions,
-                    approvals, period lock and reports live here.
-src/lib/seed.ts     Demo tenants; history is generated by running the real engine.
-src/lib/types.ts    Domain model.
-src/store.tsx       Per-tenant state, persistence, toasts.
-src/pages/*         One file per module.
-src/components/*    Tables, forms, line editor, charts.
+src/api/types.ts       Shapes the API returns (decimals arrive as strings)
+src/api/client.ts      HTTP client: bearer token, one-at-a-time refresh, errors with field messages
+src/api/endpoints.ts   Typed call for every route
+src/api/mock.ts        The built-in demo server
+src/session.tsx        Server choice, signed-in user, role capabilities, data-loading hook
+src/pages/*            One file per screen
+src/components/*       Tables, forms, modal, charts
 ```
 
-The engine is UI-independent, so it can move to the backend largely as-is when the modular monolith is built.
+## Deploying
 
-## Not in this prototype
-
-Real login and MFA, server-side tenant isolation, e-invoice/e-way bill, WhatsApp and email sending, bank import, and the extension framework. These are backend or Release 2 items in the sign-off document. Prices on the plan screen are placeholders until discovery sets them.
+Vercel builds this repository with `npm run build` and serves `dist/` (see `vercel.json`). Set `VITE_API_URL` in the Vercel project's environment variables to connect the deployed site to a hosted backend, and add the site's URL to the backend's `CORS_ORIGIN`.

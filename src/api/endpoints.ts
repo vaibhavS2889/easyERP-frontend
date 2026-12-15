@@ -1,0 +1,54 @@
+import type { ApiClient } from './client';
+import type {
+  LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
+  Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput,
+} from './types';
+
+type Paging = { page?: number; pageSize?: number };
+const bool = (v: boolean | undefined) => (v === undefined ? undefined : String(v));
+
+/** Typed wrappers for every easyERP-backend route the app uses. */
+export const endpoints = (c: ApiClient) => ({
+  me: () => c.get<User>('/auth/me'),
+  changePassword: (currentPassword: string, newPassword: string) => c.post<void>('/auth/change-password', { currentPassword, newPassword }),
+
+  users: (q: Paging & { search?: string; role?: Role; isActive?: boolean } = {}) =>
+    c.get<Page<User>>('/users', { ...q, isActive: bool(q.isActive) }),
+  createUser: (b: NewUserInput) => c.post<User>('/users', b),
+  updateUser: (id: string, b: UserUpdate) => c.patch<User>(`/users/${id}`, b),
+  updateMe: (b: { firstName?: string; lastName?: string }) => c.patch<User>('/users/me', b),
+  resetPassword: (id: string, password: string) => c.post<void>(`/users/${id}/reset-password`, { password }),
+  deactivateUser: (id: string) => c.del<User>(`/users/${id}`),
+
+  products: (q: Paging & { search?: string; category?: string; isActive?: boolean } = {}) =>
+    c.get<Page<Product>>('/inventory/products', { ...q, isActive: bool(q.isActive) }),
+  product: (id: string) => c.get<ProductDetail>(`/inventory/products/${id}`),
+  createProduct: (b: ProductInput) => c.post<Product>('/inventory/products', b),
+  updateProduct: (id: string, b: Partial<ProductInput>) => c.patch<Product>(`/inventory/products/${id}`, b),
+  deactivateProduct: (id: string) => c.del<Product>(`/inventory/products/${id}`),
+
+  warehouses: (q: Paging & { search?: string; isActive?: boolean } = {}) =>
+    c.get<Page<Warehouse>>('/inventory/warehouses', { ...q, isActive: bool(q.isActive) }),
+  createWarehouse: (b: WarehouseInput) => c.post<Warehouse>('/inventory/warehouses', b),
+  updateWarehouse: (id: string, b: Partial<WarehouseInput>) => c.patch<Warehouse>(`/inventory/warehouses/${id}`, b),
+  deactivateWarehouse: (id: string) => c.del<Warehouse>(`/inventory/warehouses/${id}`),
+
+  stock: (q: Paging & { productId?: string; warehouseId?: string; search?: string; includeZero?: boolean } = {}) =>
+    c.get<Page<StockRow>>('/inventory/stock', { ...q, includeZero: bool(q.includeZero) }),
+  lowStock: () => c.get<{ items: LowStockRow[] }>('/inventory/stock/low'),
+
+  movements: (q: Paging & { productId?: string; warehouseId?: string; type?: MovementType; from?: string; to?: string } = {}) =>
+    c.get<Page<Movement>>('/inventory/movements', q),
+  movement: (id: string) => c.get<Movement>(`/inventory/movements/${id}`),
+  createMovement: (b: NewMovement) => c.post<Movement>('/inventory/movements', b),
+});
+
+export type Api = ReturnType<typeof endpoints>;
+
+/** Fetch every page of a list (pageSize 100, the API maximum), up to `maxPages`. */
+export async function all<T>(fetchPage: (p: { page: number; pageSize: number }) => Promise<Page<T>>, maxPages = 20): Promise<T[]> {
+  const first = await fetchPage({ page: 1, pageSize: 100 });
+  const out = [...first.items];
+  for (let page = 2; page <= Math.min(first.totalPages, maxPages); page++) out.push(...(await fetchPage({ page, pageSize: 100 })).items);
+  return out;
+}

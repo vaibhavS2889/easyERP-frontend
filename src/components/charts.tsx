@@ -11,7 +11,9 @@ const niceMax = (v: number) => {
 };
 
 /** Grouped vertical bars with a per-category hover tooltip, a legend, and a table view. */
-export function GroupedBars({ categories, series, height = 240, label }: { categories: string[]; series: Series[]; height?: number; label: string }) {
+export function GroupedBars({ categories, series, height = 240, label, format = money, axisFormat = compact }: {
+  categories: string[]; series: Series[]; height?: number; label: string; format?: (n: number) => string; axisFormat?: (n: number) => string;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   const W = 640, H = height, padL = 56, padB = 28, padT = 12, padR = 8;
@@ -36,7 +38,7 @@ export function GroupedBars({ categories, series, height = 240, label }: { categ
       {asTable ? (
         <table className="compact">
           <thead><tr><th /> {series.map((s) => <th key={s.name} className="num">{s.name}</th>)}</tr></thead>
-          <tbody>{categories.map((c, i) => <tr key={c}><td>{c}</td>{series.map((s) => <td key={s.name} className="num">{money(s.values[i])}</td>)}</tr>)}</tbody>
+          <tbody>{categories.map((c, i) => <tr key={c}><td>{c}</td>{series.map((s) => <td key={s.name} className="num">{format(s.values[i])}</td>)}</tr>)}</tbody>
         </table>
       ) : (
         <div className="chart-svg-wrap">
@@ -44,7 +46,7 @@ export function GroupedBars({ categories, series, height = 240, label }: { categ
             {ticks.map((t) => (
               <g key={t}>
                 <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} className="grid" />
-                <text x={padL - 8} y={y(t) + 4} textAnchor="end" className="axis">{compact(t)}</text>
+                <text x={padL - 8} y={y(t) + 4} textAnchor="end" className="axis">{axisFormat(t)}</text>
               </g>
             ))}
             {categories.map((c, i) => {
@@ -75,7 +77,7 @@ export function GroupedBars({ categories, series, height = 240, label }: { categ
             <div className="tooltip" style={{ left: `${((padL + (hover + 0.5) * groupW) / W) * 100}%` }}>
               <strong>{categories[hover]}</strong>
               {series.map((s) => (
-                <div key={s.name} className="tt-row"><i style={{ background: s.color }} />{s.name}<span>{money(s.values[hover])}</span></div>
+                <div key={s.name} className="tt-row"><i style={{ background: s.color }} />{s.name}<span>{format(s.values[hover])}</span></div>
               ))}
             </div>
           )}
@@ -91,7 +93,7 @@ export function RankBars({ rows, color, format = compact }: { rows: { label: str
   return (
     <ul className="rank-bars">
       {rows.map((r) => (
-        <li key={r.label} title={`${r.label}: ${money(r.value)}`}>
+        <li key={r.label} title={`${r.label}: ${format(r.value)}`}>
           <div className="rank-label"><span>{r.label}</span><span className="num">{format(r.value)}</span></div>
           <div className="rank-track"><div className="rank-fill" style={{ width: `${(r.value / max) * 100}%`, background: color }} /></div>
           {r.sub && <div className="muted small">{r.sub}</div>}
