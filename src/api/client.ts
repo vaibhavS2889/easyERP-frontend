@@ -1,4 +1,4 @@
-import type { ApiErrorBody, LoginResult, Tokens, User } from './types';
+import type { ApiErrorBody, Company, LoginResult, Me, Tokens, User } from './types';
 
 /** Thrown for any non-2xx answer. `fieldErrors` holds the backend's validation messages per field. */
 export class ApiError extends Error {
@@ -107,6 +107,8 @@ interface Session {
   accessToken: string;
   refreshToken: string;
   user: User;
+  /** The user's company with its settings and modules; null for the platform owner. */
+  company: Company | null;
 }
 
 /**
@@ -130,6 +132,7 @@ export class ApiClient {
   }
 
   get user() { return this.session?.user ?? null; }
+  get company() { return this.session?.company ?? null; }
 
   private store(s: Session | null) {
     this.session = s;
@@ -139,6 +142,15 @@ export class ApiClient {
 
   setUser(user: User) {
     if (this.session) this.store({ ...this.session, user });
+  }
+
+  setCompany(company: Company | null) {
+    if (this.session) this.store({ ...this.session, company });
+  }
+
+  /** Store what `/auth/me` returned: the user, and their company in full. */
+  setMe({ company, ...user }: Me) {
+    if (this.session) this.store({ ...this.session, user: { ...user, company: company && { id: company.id, code: company.code, name: company.name } }, company });
   }
 
   private static unwrap<T>(res: Response): T {
@@ -152,10 +164,12 @@ export class ApiClient {
     return res.status === 200;
   }
 
-  async login(email: string, password: string): Promise<User> {
+  async login(email: string, password: string): Promise<{ user: User; company: Company | null }> {
     const r = ApiClient.unwrap<LoginResult>(await this.transport({ method: 'POST', path: '/auth/login', body: { email, password } }));
-    this.store({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user });
-    return r.user;
+    // An older backend sends no company; treat that like the platform owner rather than crash.
+    const company = r.company ?? null;
+    this.store({ accessToken: r.accessToken, refreshToken: r.refreshToken, user: r.user, company });
+    return { user: r.user, company };
   }
 
   async logout() {

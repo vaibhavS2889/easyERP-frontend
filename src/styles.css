@@ -247,6 +247,16 @@ hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 .role.on { border-color: var(--brand-2); background: var(--brand-soft); }
 .role input { margin-top: 3px; }
 
+/* companies */
+.company-chip { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--brand-soft); color: var(--brand); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
+.company-chip.owner { background: #efe9fb; color: #5b3cc4; }
+.module-picker { border: none; padding: 0; margin: 4px 0 10px; display: flex; flex-direction: column; gap: 6px; }
+.module-picker legend { margin-bottom: 4px; }
+.check { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; cursor: pointer; }
+.check input { margin-top: 3px; }
+.form-section { margin: 18px 0 2px; font-size: 15px; }
+td .badge + .badge { margin-left: 4px; }
+
 /* sign in */
 .login-page { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: linear-gradient(160deg, #0f1b2d 0 38%, var(--bg) 38%); }
 .login-card { width: min(440px, 100%); background: #fff; border-radius: 14px; padding: 26px 28px; box-shadow: 0 20px 50px rgba(15, 27, 45, 0.25); }
@@ -254,7 +264,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
 .login-card > p { margin: 0 0 16px; }
 .brand.dark { color: var(--text); padding: 0; }
 .demo-accounts { margin-top: 18px; display: flex; flex-direction: column; gap: 6px; }
-.demo-account { font: inherit; text-align: left; border: 1px solid var(--border); background: #fafbfc; border-radius: 8px; padding: 7px 10px; cursor: pointer; display: grid; grid-template-columns: 92px 1fr; column-gap: 8px; }
+.demo-account { font: inherit; text-align: left; border: 1px solid var(--border); background: #fafbfc; border-radius: 8px; padding: 7px 10px; cursor: pointer; display: grid; grid-template-columns: 112px 1fr; column-gap: 8px; }
 .demo-account:hover { border-color: var(--brand-2); background: var(--brand-soft); }
 .demo-account .muted { grid-column: 2; }
 .server-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
@@ -271,7 +281,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
   .grid-dash { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 820px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { position: static; height: auto; }
   .sidebar nav { display: flex; overflow-x: auto; }
   .nav-group { display: flex; padding: 4px; }

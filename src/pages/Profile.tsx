@@ -5,7 +5,7 @@ import { useSession } from '../session';
 import { ROLE_LABEL } from './Users';
 
 export default function Profile() {
-  const { api, user, setUser, notify, endSession } = useSession();
+  const { api, user, company, setUser, notify, endSession } = useSession();
   const [firstName, setFirstName] = useState(user!.firstName);
   const [lastName, setLastName] = useState(user!.lastName);
   const [current, setCurrent] = useState('');
@@ -18,7 +18,7 @@ export default function Profile() {
 
   return (
     <>
-      <PageHeader title="My profile" sub={`${user!.email} · ${ROLE_LABEL[user!.role]} · last sign-in ${fmtDateTime(user!.lastLoginAt)}`} />
+      <PageHeader title="My profile" sub={`${user!.email} · ${ROLE_LABEL[user!.role]}${company ? ` at ${company.name}` : ''} · last sign-in ${fmtDateTime(user!.lastLoginAt)}`} />
       <div className="grid-2">
         <Card title="Name">
           <form onSubmit={save.submit}>

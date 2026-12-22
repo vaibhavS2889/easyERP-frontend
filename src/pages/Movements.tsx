@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { MOVEMENT_TYPES, type Movement, type MovementType, type NewMovement } from '../api/types';
 import { ApiTable, ErrorNote, Field, Modal, PageHeader, useSubmit } from '../components/ui';
-import { fmtDateTime, qty } from '../lib/format';
+import { dayEnd, dayStart, fmtDateTime, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
 import { MOVEMENT_LABEL, MovementBadge, MovementEffect, ProductLink, useCatalog, userName } from './shared';
 
@@ -22,9 +22,9 @@ export default function Movements() {
 
   const list = useLoad((api) => api.movements({
     ...filter,
-    // Whole local days: from midnight to the last millisecond of the "to" day.
-    from: filter.from ? new Date(filter.from + 'T00:00:00').toISOString() : undefined,
-    to: filter.to ? new Date(filter.to + 'T23:59:59.999').toISOString() : undefined,
+    // Whole days in the company's timezone: from midnight to the last millisecond of the "to" day.
+    from: filter.from ? dayStart(filter.from) : undefined,
+    to: filter.to ? dayEnd(filter.to) : undefined,
     page, pageSize: 20,
   }), [filter.type, filter.productId, filter.warehouseId, filter.from, filter.to, page]);
 

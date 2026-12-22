@@ -5,7 +5,10 @@
  * Data persists in localStorage. Passwords are kept in plain text: demo only.
  */
 import type { Request, Response, Transport } from './client';
-import type { Movement, MovementType, Product, Role, User, Warehouse } from './types';
+import {
+  DATE_FORMATS, DEFAULT_SETTINGS, type Company, type CompanySettings, type DateFormat, type ModuleName, type Movement,
+  type MovementType, type Product, type Role, type User, type Warehouse,
+} from './types';
 
 // ─── Decimals as integers (thousandths), so stock maths has no float error ───
 
@@ -25,24 +28,29 @@ const norm = (s: string) => fromMilli(toMilli(s));
 
 // ─── Stored data ───
 
-interface DbUser extends User { password: string }
+interface DbUser extends Omit<User, 'company'> { password: string }
 interface DbToken { token: string; userId: string; expiresAt: number; revokedAt: number | null }
+type DbProduct = Product & { companyId: string };
+type DbWarehouse = Warehouse & { companyId: string };
 interface DbMovement {
-  id: string; type: MovementType; productId: string; fromWarehouseId: string | null; toWarehouseId: string | null;
+  id: string; companyId: string; type: MovementType; productId: string; fromWarehouseId: string | null; toWarehouseId: string | null;
   quantity: string; reference: string | null; note: string | null; createdById: string; createdAt: string;
 }
 interface Db {
   version: number;
+  companies: Company[];
   users: DbUser[];
   tokens: DbToken[];
-  products: Product[];
-  warehouses: Warehouse[];
+  products: DbProduct[];
+  warehouses: DbWarehouse[];
   /** key `${productId}:${warehouseId}` → { milli, updatedAt } */
   stock: Record<string, { q: number; updatedAt: string }>;
   movements: DbMovement[];
 }
 
-const DB_KEY = 'easyerp:demo-api:v1';
+const DB_VERSION = 2;
+const DB_KEY = 'easyerp:demo-api:v2';
+const MODULE_NAMES: ModuleName[] = ['inventory'];
 const ACCESS_TTL = 15 * 60 * 1000;
 const REFRESH_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -125,6 +133,37 @@ class V {
     if (typeof v !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) { this.add(k, 'Invalid UUID'); return undefined; }
     return v;
   }
+  /** Module list, like z.array(z.enum(MODULES)) with duplicates removed. */
+  modules(k: string): ModuleName[] | undefined {
+    const v = this.src[k];
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v)) { this.add(k, 'Invalid input: expected array, received ' + typeof v); return undefined; }
+    const bad = v.filter((m) => !MODULE_NAMES.includes(m as ModuleName));
+    if (bad.length) { this.add(k, `Invalid input: expected ${MODULE_NAMES.map((m) => `"${m}"`).join('|')}`); return undefined; }
+    return [...new Set(v as ModuleName[])];
+  }
+  /** Partial company settings, strict like the backend's schema; every problem is reported under `k`. */
+  settings(k: string): Partial<CompanySettings> | undefined {
+    const v = this.src[k];
+    if (v === undefined) return undefined;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) { this.add(k, 'Invalid input: expected object'); return undefined; }
+    const o = v as Record<string, unknown>;
+    const out: Partial<CompanySettings> = {};
+    if (o.currency !== undefined) {
+      if (typeof o.currency !== 'string' || !/^[A-Z]{3}$/.test(o.currency)) this.add(k, 'Use a 3-letter ISO currency code, e.g. INR');
+      else out.currency = o.currency;
+    }
+    if (o.timezone !== undefined) {
+      if (typeof o.timezone !== 'string' || !validZone(o.timezone)) this.add(k, 'Unknown timezone, use an IANA name such as Asia/Kolkata');
+      else out.timezone = o.timezone;
+    }
+    if (o.dateFormat !== undefined) {
+      if (!DATE_FORMATS.includes(o.dateFormat as DateFormat)) this.add(k, `Invalid option: expected one of ${DATE_FORMATS.map((f) => `"${f}"`).join('|')}`);
+      else out.dateFormat = o.dateFormat as DateFormat;
+    }
+    for (const extra of Object.keys(o).filter((x) => !['currency', 'timezone', 'dateFormat'].includes(x))) this.add(k, `Unrecognized key: "${extra}"`);
+    return out;
+  }
   /** Query-string flag "true"/"false". */
   flag(k: string) {
     const v = this.src[k];
@@ -162,27 +201,44 @@ const paginate = <T>(items: T[], q: { page: number; pageSize: number }) => ({
   total: items.length,
   totalPages: Math.ceil(items.length / q.pageSize),
 });
+function validZone(tz: string) {
+  try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; }
+}
+const readSettings = (s: Partial<CompanySettings> | undefined): CompanySettings => ({ ...DEFAULT_SETTINGS, ...(s ?? {}) });
+const companyRef = (c: Company) => ({ id: c.id, code: c.code, name: c.name });
 const contains = (hay: string | null | undefined, needle: string) => (hay ?? '').toLowerCase().includes(needle.toLowerCase());
-const publicUser = ({ password: _p, ...u }: DbUser): User => u;
+function publicUser(db: Db, { password: _p, ...u }: DbUser): User {
+  const c = u.companyId ? db.companies.find((x) => x.id === u.companyId) : undefined;
+  return { ...u, company: c ? companyRef(c) : null };
+}
+/** Strip the company id the backend keeps internally (products and warehouses don't return it). */
+const out = <T extends { companyId: string }>({ companyId: _c, ...rest }: T) => rest;
 
 // ─── Sample data, as in easyERP-backend prisma/seed.ts ───
 
 function seed(): Db {
-  const db: Db = { version: 1, users: [], tokens: [], products: [], warehouses: [], stock: {}, movements: [] };
+  const db: Db = { version: DB_VERSION, companies: [], users: [], tokens: [], products: [], warehouses: [], stock: {}, movements: [] };
   const base = Date.now() - 14 * 86400000;
   const at = (dayOffset: number, minutes = 0) => new Date(base + dayOffset * 86400000 + minutes * 60000).toISOString();
 
+  // The platform owner, then the Demo Company with inventory switched on.
+  const demo: Company = {
+    id: uuid(), code: 'DEMO', name: 'Demo Company', isActive: true, enabledModules: ['inventory'],
+    settings: { ...DEFAULT_SETTINGS }, createdAt: at(0), updatedAt: at(0),
+  };
+  db.companies.push(demo);
   const user = (email: string, password: string, role: Role, firstName: string, lastName: string, i: number, isActive = true): DbUser => ({
     id: uuid(), email, password, role, firstName, lastName, isActive, lastLoginAt: null, createdAt: at(0, i), updatedAt: at(0, i),
+    companyId: role === 'SUPER_ADMIN' ? null : demo.id,
   });
-  const admin = user('admin@easyerp.local', 'ChangeMe123!', 'ADMIN', 'System', 'Admin', 0);
-  db.users.push(admin,
-    user('manager@easyerp.local', 'Demo1234!', 'MANAGER', 'Meera', 'Manager', 1),
-    user('employee@easyerp.local', 'Demo1234!', 'EMPLOYEE', 'Esha', 'Employee', 2),
-    user('inactive@easyerp.local', 'Demo1234!', 'EMPLOYEE', 'Ian', 'Inactive', 3, false));
+  const admin = user('admin@easyerp.local', 'ChangeMe123!', 'ADMIN', 'System', 'Admin', 1);
+  db.users.push(user('owner@easyerp.local', 'Owner1234!', 'SUPER_ADMIN', 'Platform', 'Owner', 0), admin,
+    user('manager@easyerp.local', 'Demo1234!', 'MANAGER', 'Meera', 'Manager', 2),
+    user('employee@easyerp.local', 'Demo1234!', 'EMPLOYEE', 'Esha', 'Employee', 3),
+    user('inactive@easyerp.local', 'Demo1234!', 'EMPLOYEE', 'Ian', 'Inactive', 4, false));
 
-  const wh = (code: string, name: string, address: string | null, isActive = true): Warehouse =>
-    ({ id: uuid(), code, name, address, isActive, createdAt: at(0, 5), updatedAt: at(0, 5) });
+  const wh = (code: string, name: string, address: string | null, isActive = true): DbWarehouse =>
+    ({ id: uuid(), companyId: demo.id, code, name, address, isActive, createdAt: at(0, 5), updatedAt: at(0, 5) });
   const main = wh('MAIN', 'Main Warehouse', '12 Industrial Estate, Pune');
   const east = wh('EAST', 'East Depot', '45 Ring Road, Kolkata');
   db.warehouses.push(main, east, wh('OLD', 'Old Store (closed)', null, false));
@@ -200,18 +256,18 @@ function seed(): Db {
 
   // Spread the sample history over two weeks so the dashboard has something to show.
   rows.forEach(([sku, name, category, unit, cost, sale, reorder, received, transferred], i) => {
-    const p: Product = {
-      id: uuid(), sku, name, description: null, category, unit, costPrice: norm(cost), salePrice: norm(sale),
+    const p: DbProduct = {
+      id: uuid(), companyId: demo.id, sku, name, description: null, category, unit, costPrice: norm(cost), salePrice: norm(sale),
       reorderLevel: norm(reorder), isActive: true, createdAt: at(0, 10 + i), updatedAt: at(0, 10 + i),
     };
     db.products.push(p);
-    if (Number(received) > 0) move(db, admin.id, { type: 'RECEIPT', productId: p.id, warehouseId: main.id, quantity: received, reference: 'OPENING-STOCK', note: 'Sample opening stock' }, at(0, 30 + i));
-    if (Number(transferred) > 0) move(db, admin.id, { type: 'TRANSFER', productId: p.id, fromWarehouseId: main.id, toWarehouseId: east.id, quantity: transferred, reference: 'TR-0001' }, at(3, i * 7));
+    if (Number(received) > 0) move(db, demo.id, admin.id, { type: 'RECEIPT', productId: p.id, warehouseId: main.id, quantity: received, reference: 'OPENING-STOCK', note: 'Sample opening stock' }, at(0, 30 + i));
+    if (Number(transferred) > 0) move(db, demo.id, admin.id, { type: 'TRANSFER', productId: p.id, fromWarehouseId: main.id, toWarehouseId: east.id, quantity: transferred, reference: 'TR-0001' }, at(3, i * 7));
   });
   const id = (sku: string) => db.products.find((p) => p.sku === sku)!.id;
-  move(db, admin.id, { type: 'ISSUE', productId: id('BOLT-M8'), warehouseId: main.id, quantity: '150', reference: 'JOB-1042', note: 'Issued to assembly line' }, at(8, 600));
-  move(db, admin.id, { type: 'ISSUE', productId: id('PAINT-WHT-4L'), warehouseId: east.id, quantity: '4', reference: 'JOB-1043' }, at(11, 660));
-  move(db, admin.id, { type: 'ADJUSTMENT', productId: id('GLOVE-L'), warehouseId: main.id, countedQuantity: '78', note: 'Cycle count: 2 pairs damaged' }, at(13, 540));
+  move(db, demo.id, admin.id, { type: 'ISSUE', productId: id('BOLT-M8'), warehouseId: main.id, quantity: '150', reference: 'JOB-1042', note: 'Issued to assembly line' }, at(8, 600));
+  move(db, demo.id, admin.id, { type: 'ISSUE', productId: id('PAINT-WHT-4L'), warehouseId: east.id, quantity: '4', reference: 'JOB-1043' }, at(11, 660));
+  move(db, demo.id, admin.id, { type: 'ADJUSTMENT', productId: id('GLOVE-L'), warehouseId: main.id, countedQuantity: '78', note: 'Cycle count: 2 pairs damaged' }, at(13, 540));
   return db;
 }
 
@@ -222,12 +278,13 @@ type MoveInput =
   | { type: 'TRANSFER'; productId: string; fromWarehouseId: string; toWarehouseId: string; quantity: string; reference?: string; note?: string }
   | { type: 'ADJUSTMENT'; productId: string; warehouseId: string; countedQuantity: string; reference?: string; note: string };
 
-function move(db: Db, userId: string, input: MoveInput, when = nowIso()): DbMovement {
-  const product = db.products.find((p) => p.id === input.productId);
+function move(db: Db, companyId: string, userId: string, input: MoveInput, when = nowIso()): DbMovement {
+  // Another company's products and warehouses are reported as not found.
+  const product = db.products.find((p) => p.id === input.productId && p.companyId === companyId);
   if (!product) throw notFound('Product not found');
   if (!product.isActive) throw badRequest('Product is inactive');
   const whIds = input.type === 'TRANSFER' ? [input.fromWarehouseId, input.toWarehouseId] : [input.warehouseId];
-  const whs = whIds.map((id) => db.warehouses.find((w) => w.id === id));
+  const whs = whIds.map((id) => db.warehouses.find((w) => w.id === id && w.companyId === companyId));
   if (whs.some((w) => !w)) throw notFound('Warehouse not found');
   if (whs.some((w) => !w!.isActive)) throw badRequest('Warehouse is inactive');
 
@@ -276,7 +333,7 @@ function move(db: Db, userId: string, input: MoveInput, when = nowIso()): DbMove
     }
   }
   const m: DbMovement = {
-    id: uuid(), type: input.type, productId: input.productId, fromWarehouseId: from, toWarehouseId: to,
+    id: uuid(), companyId, type: input.type, productId: input.productId, fromWarehouseId: from, toWarehouseId: to,
     quantity: fromMilli(qty), reference: input.reference ?? null, note: input.note ?? null, createdById: userId, createdAt: when,
   };
   db.movements.push(m);
@@ -298,7 +355,7 @@ export class DemoServer {
         const raw = localStorage.getItem(this.key);
         if (raw) {
           const db = JSON.parse(raw) as Db;
-          if (db.version === 1) return db;
+          if (db.version === DB_VERSION) return db;
         }
       } catch { /* reseed */ }
     }
@@ -355,9 +412,16 @@ export class DemoServer {
     const canManage = me.role === 'ADMIN' || me.role === 'MANAGER';
     const need = (...roles: Role[]) => { if (!roles.includes(me.role)) throw forbidden(); };
     const idParam = (s: string) => { const v = new V({ id: s }); const id = v.uuid('id'); v.done(); return id!; };
+    const myCompany = () => (me.companyId ? db.companies.find((c) => c.id === me.companyId)! : null);
+    const requireCompany = () => { if (!me.companyId) throw forbidden('Sign in as a company user to use this'); return me.companyId; };
+    /** Users the actor may see: their own company's, or everyone's for the platform owner. */
+    const visible = (u: DbUser) => !me.companyId || u.companyId === me.companyId;
 
     // Auth (signed in)
-    if (path === '/auth/me' && method === 'GET') return ok(publicUser(me));
+    if (path === '/auth/me' && method === 'GET') {
+      const c = myCompany();
+      return ok({ ...publicUser(db, me), company: c ? this.publicCompany(c) : null });
+    }
     if (path === '/auth/change-password' && method === 'POST') {
       const v = new V(body);
       const current = v.str('currentPassword', { min: 1, max: 1000 });
@@ -378,47 +442,55 @@ export class DemoServer {
         v.done();
         if (firstName === undefined && lastName === undefined) throw badRequest('Validation failed', {});
         Object.assign(me, firstName !== undefined ? { firstName } : {}, lastName !== undefined ? { lastName } : {}, { updatedAt: nowIso() });
-        return ok(publicUser(me));
+        return ok(publicUser(db, me));
       }
       if (seg.length === 1 && method === 'GET') {
-        need('ADMIN', 'MANAGER');
+        need('SUPER_ADMIN', 'ADMIN', 'MANAGER');
         const v = new V(q);
         const search = v.str('search', { min: 1, max: 1000, optional: true });
-        const role = v.oneOf<Role>('role', ['ADMIN', 'MANAGER', 'EMPLOYEE']);
+        const role = v.oneOf<Role>('role', ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'EMPLOYEE']);
         const isActive = v.flag('isActive');
+        const companyId = v.uuid('companyId', true);
         const pg = v.paging();
         v.done();
         const items = db.users
+          .filter(visible)
+          .filter((u) => me.companyId || !companyId || u.companyId === companyId)
           .filter((u) => (role ? u.role === role : true) && (isActive === undefined ? true : u.isActive === isActive))
           .filter((u) => !search || contains(u.email, search) || contains(u.firstName, search) || contains(u.lastName, search))
           .map((u, i) => ({ u, i }))
           .sort((a, b) => b.u.createdAt.localeCompare(a.u.createdAt) || b.i - a.i)
-          .map(({ u }) => publicUser(u));
+          .map(({ u }) => publicUser(db, u));
         return ok(paginate(items, pg));
       }
       if (seg.length === 1 && method === 'POST') {
-        need('ADMIN');
+        need('SUPER_ADMIN', 'ADMIN');
         const v = new V(body);
-        const email = v.email('email');
-        const password = v.password('password');
-        const firstName = v.str('firstName', { min: 1, max: 100 });
-        const lastName = v.str('lastName', { min: 1, max: 100 });
-        const role = v.oneOf<Role>('role', ['ADMIN', 'MANAGER', 'EMPLOYEE']) ?? 'EMPLOYEE';
+        const f = this.newUserFields(v);
+        const requested = v.uuid('companyId', true);
         v.done();
-        if (db.users.some((u) => u.email === email)) throw conflict('A user with this email already exists');
-        const t = nowIso();
-        const u: DbUser = { id: uuid(), email: email!, password: password!, firstName: firstName!, lastName: lastName!, role, isActive: true, lastLoginAt: null, createdAt: t, updatedAt: t };
-        db.users.push(u);
-        return ok(publicUser(u), 201);
+        let companyId: string | null;
+        if (me.companyId) {
+          // Company admins add users to their own company only.
+          if (f.role === 'SUPER_ADMIN') throw forbidden('Only the platform owner can create platform owners');
+          companyId = me.companyId;
+        } else if (f.role === 'SUPER_ADMIN') {
+          companyId = null;
+        } else {
+          if (!requested) throw badRequest('companyId is required', { companyId: ['Required'] });
+          if (!db.companies.some((c) => c.id === requested)) throw notFound('Company not found');
+          companyId = requested;
+        }
+        return ok(publicUser(db, this.addUser(db, f, companyId)), 201);
       }
       const id = idParam(seg[1]);
-      const target = () => { const u = db.users.find((x) => x.id === id); if (!u) throw notFound('User not found'); return u; };
+      const target = () => { const u = db.users.find((x) => x.id === id && visible(x)); if (!u) throw notFound('User not found'); return u; };
       if (seg.length === 2 && method === 'GET') {
         if (me.role === 'EMPLOYEE' && me.id !== id) throw forbidden();
-        return ok(publicUser(target()));
+        return ok(publicUser(db, target()));
       }
       if (seg.length === 2 && method === 'PATCH') {
-        need('ADMIN');
+        need('SUPER_ADMIN', 'ADMIN');
         const v = new V(body);
         const patch = {
           email: v.email('email', true),
@@ -428,14 +500,14 @@ export class DemoServer {
           isActive: v.bool('isActive'),
         };
         v.done();
-        return ok(this.updateUser(db, me.id, target(), patch));
+        return ok(this.updateUser(db, me, target(), patch));
       }
       if (seg.length === 2 && method === 'DELETE') {
-        need('ADMIN');
-        return ok(this.updateUser(db, me.id, target(), { isActive: false }));
+        need('SUPER_ADMIN', 'ADMIN');
+        return ok(this.updateUser(db, me, target(), { isActive: false }));
       }
       if (seg[2] === 'reset-password' && method === 'POST') {
-        need('ADMIN');
+        need('SUPER_ADMIN', 'ADMIN');
         const v = new V(body);
         const password = v.password('password');
         v.done();
@@ -446,12 +518,83 @@ export class DemoServer {
       }
     }
 
-    // Inventory
+    // Client companies (platform owner only)
+    if (seg[0] === 'companies') {
+      need('SUPER_ADMIN');
+      if (seg.length === 1 && method === 'GET') {
+        const v = new V(q);
+        const search = v.str('search', { min: 1, max: 1000, optional: true });
+        const isActive = v.flag('isActive');
+        const pg = v.paging();
+        v.done();
+        const items = db.companies
+          .filter((c) => (isActive === undefined || c.isActive === isActive) && (!search || contains(c.code, search) || contains(c.name, search)))
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((c) => this.publicCompany(c));
+        return ok(paginate(items, pg));
+      }
+      if (seg.length === 1 && method === 'POST') {
+        const v = new V(body);
+        const code = this.companyCode(v, false);
+        const name = v.str('name', { min: 1, max: 200 });
+        const enabledModules = v.modules('enabledModules') ?? [];
+        const settings = v.settings('settings') ?? {};
+        const adminSrc = body.admin && typeof body.admin === 'object' ? (body.admin as Record<string, unknown>) : {};
+        const av = new V(adminSrc);
+        const admin = this.newUserFields(av, false);
+        for (const msgs of Object.values(av.errors)) (v.errors.admin ??= []).push(...msgs);
+        v.done();
+        this.companyCodeFree(db, code!);
+        if (db.users.some((u) => u.email === admin.email)) throw conflict('A user with this email already exists');
+        const t = nowIso();
+        const c: Company = { id: uuid(), code: code!, name: name!, isActive: true, enabledModules, settings: readSettings(settings), createdAt: t, updatedAt: t };
+        db.companies.push(c);
+        const a = this.addUser(db, { ...admin, role: 'ADMIN' }, c.id);
+        return ok({ ...this.publicCompany(c), admin: publicUser(db, a) }, 201);
+      }
+      const id = idParam(seg[1]);
+      const c = db.companies.find((x) => x.id === id);
+      if (seg.length === 2 && method === 'GET') {
+        if (!c) throw notFound('Company not found');
+        return ok(this.publicCompany(c));
+      }
+      if (seg.length === 2 && method === 'PATCH') {
+        const v = new V(body);
+        const patch = {
+          code: this.companyCode(v, true),
+          name: v.str('name', { min: 1, max: 200, optional: true }) ?? undefined,
+          isActive: v.bool('isActive'),
+          enabledModules: v.modules('enabledModules'),
+          settings: v.settings('settings'),
+        };
+        v.done();
+        if (Object.values(patch).every((x) => x === undefined)) throw badRequest('Validation failed', {});
+        if (!c) throw notFound('Company not found');
+        return ok(this.updateCompany(db, c, patch));
+      }
+    }
+    if (path === '/company') {
+      const cid = requireCompany();
+      const c = db.companies.find((x) => x.id === cid)!;
+      if (method === 'GET') return ok(this.publicCompany(c));
+      if (method === 'PATCH') {
+        need('ADMIN');
+        const v = new V(body);
+        const patch = { name: v.str('name', { min: 1, max: 200, optional: true }) ?? undefined, settings: v.settings('settings') };
+        v.done();
+        if (patch.name === undefined && patch.settings === undefined) throw badRequest('Validation failed', {});
+        return ok(this.updateCompany(db, c, patch));
+      }
+    }
+
+    // Inventory: only for companies with the module, and only ever the company's own data.
     if (seg[0] === 'inventory') {
+      const cid = requireCompany();
+      if (!myCompany()!.enabledModules.includes('inventory')) throw forbidden('The inventory module is not enabled for your company');
       const res = seg[1];
-      if (res === 'products') return this.products(db, req, seg, q, body, canManage, idParam);
-      if (res === 'warehouses') return this.warehouses(db, req, seg, q, body, canManage, idParam);
-      if (res === 'stock' && method === 'GET' && seg[2] === 'low') return ok({ items: this.lowStock(db) });
+      if (res === 'products') return this.products(db, cid, req, seg, q, body, canManage, idParam);
+      if (res === 'warehouses') return this.warehouses(db, cid, req, seg, q, body, canManage, idParam);
+      if (res === 'stock' && method === 'GET' && seg[2] === 'low') return ok({ items: this.lowStock(db, cid) });
       if (res === 'stock' && method === 'GET' && seg.length === 2) {
         const v = new V(q);
         const productId = v.uuid('productId', true);
@@ -463,8 +606,10 @@ export class DemoServer {
         const rows = Object.entries(db.stock)
           .map(([k, s]) => {
             const [pid, wid] = k.split(':');
-            const p = db.products.find((x) => x.id === pid)!;
-            const w = db.warehouses.find((x) => x.id === wid)!;
+            return { p: db.products.find((x) => x.id === pid)!, w: db.warehouses.find((x) => x.id === wid)!, s };
+          })
+          .filter(({ p }) => p.companyId === cid)
+          .map(({ p, w, s }) => {
             return { product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit }, warehouse: { id: w.id, code: w.code, name: w.name }, q: s.q, updatedAt: s.updatedAt };
           })
           .filter((r) => (!productId || r.product.id === productId) && (!warehouseId || r.warehouse.id === warehouseId) && (includeZero || r.q > 0))
@@ -484,6 +629,7 @@ export class DemoServer {
           const pg = v.paging();
           v.done();
           const items = db.movements
+            .filter((m) => m.companyId === cid)
             .filter((m) => (!productId || m.productId === productId) && (!type || m.type === type))
             .filter((m) => !warehouseId || m.fromWarehouseId === warehouseId || m.toWarehouseId === warehouseId)
             .filter((m) => (from === undefined || Date.parse(m.createdAt) >= from) && (to === undefined || Date.parse(m.createdAt) <= to))
@@ -494,14 +640,15 @@ export class DemoServer {
           return ok(paginate(items, pg));
         }
         if (method === 'GET' && seg.length === 3) {
-          const m = db.movements.find((x) => x.id === idParam(seg[2]));
+          const id = idParam(seg[2]);
+          const m = db.movements.find((x) => x.id === id && x.companyId === cid);
           if (!m) throw notFound('Stock movement not found');
           return ok(this.expand(db, m));
         }
         if (method === 'POST' && seg.length === 2) {
           const input = this.movementBody(body);
           if (input.type === 'ADJUSTMENT' && me.role === 'EMPLOYEE') throw forbidden('Only admins and managers can adjust stock');
-          return ok(this.expand(db, move(db, me.id, input)), 201);
+          return ok(this.expand(db, move(db, cid, me.id, input)), 201);
         }
       }
     }
@@ -516,8 +663,54 @@ export class DemoServer {
     v.done();
     const u = db.users.find((x) => x.email === email);
     if (!u || u.password !== body.password || !u.isActive) throw unauthorized('Invalid email or password');
+    const c = u.companyId ? db.companies.find((x) => x.id === u.companyId)! : null;
+    if (c && !c.isActive) throw unauthorized('Your company account is inactive');
     u.lastLoginAt = nowIso();
-    return { ...this.issue(db, u), user: publicUser(u) };
+    u.updatedAt = u.lastLoginAt;
+    return { ...this.issue(db, u), user: publicUser(db, u), company: c ? this.publicCompany(c) : null };
+  }
+
+  private companyActive(db: Db, u: DbUser) {
+    return !u.companyId || db.companies.find((c) => c.id === u.companyId)?.isActive !== false;
+  }
+
+  private publicCompany(c: Company): Company {
+    return { ...c, settings: readSettings(c.settings) };
+  }
+
+  /** Fields of a new user, as in createUserBody (role defaults to EMPLOYEE). */
+  private newUserFields(v: V, withRole = true) {
+    const email = v.email('email');
+    const password = v.password('password');
+    const firstName = v.str('firstName', { min: 1, max: 100 });
+    const lastName = v.str('lastName', { min: 1, max: 100 });
+    const role = withRole ? v.oneOf<Role>('role', ['SUPER_ADMIN', 'ADMIN', 'MANAGER', 'EMPLOYEE']) ?? 'EMPLOYEE' : 'EMPLOYEE';
+    return { email: email!, password: password!, firstName: firstName!, lastName: lastName!, role };
+  }
+
+  private addUser(db: Db, f: { email: string; password: string; firstName: string; lastName: string; role: Role }, companyId: string | null) {
+    if (db.users.some((u) => u.email === f.email)) throw conflict('A user with this email already exists');
+    const t = nowIso();
+    const u: DbUser = { id: uuid(), ...f, isActive: true, lastLoginAt: null, createdAt: t, updatedAt: t, companyId };
+    db.users.push(u);
+    return u;
+  }
+
+  private companyCode(v: V, optional: boolean) {
+    return v.str('code', { min: 2, max: 32, optional, re: [/^[A-Za-z0-9_-]+$/, 'Code may only contain letters, digits, "_" and "-"'], upper: true }) ?? undefined;
+  }
+
+  private companyCodeFree(db: Db, code: string, exceptId?: string) {
+    if (db.companies.some((c) => c.code === code && c.id !== exceptId)) throw conflict(`A company with code ${code} already exists`);
+  }
+
+  private updateCompany(db: Db, c: Company, patch: { code?: string; name?: string; isActive?: boolean; enabledModules?: ModuleName[]; settings?: Partial<CompanySettings> }) {
+    if (patch.code) this.companyCodeFree(db, patch.code, c.id);
+    const { settings, ...rest } = patch;
+    Object.assign(c, Object.fromEntries(Object.entries(rest).filter(([, x]) => x !== undefined)), { updatedAt: nowIso() });
+    // Settings changes are merged: only the keys sent change.
+    if (settings) c.settings = readSettings({ ...readSettings(c.settings), ...settings });
+    return this.publicCompany(c);
   }
 
   private issue(db: Db, u: DbUser) {
@@ -539,7 +732,7 @@ export class DemoServer {
       throw e;
     }
     const u = db.users.find((x) => x.id === t.userId);
-    if (t.expiresAt <= Date.now() || !u?.isActive) throw unauthorized('Invalid refresh token');
+    if (t.expiresAt <= Date.now() || !u?.isActive || !this.companyActive(db, u)) throw unauthorized('Invalid refresh token');
     t.revokedAt = Date.now();
     return this.issue(db, u);
   }
@@ -552,22 +745,23 @@ export class DemoServer {
     if (!token) throw unauthorized();
     const [kind, userId, exp] = token.split('.');
     const u = db.users.find((x) => x.id === userId);
-    if (kind !== 'demo-access' || !u || !u.isActive || Number(exp) < Date.now()) throw unauthorized('Invalid or expired token');
+    if (kind !== 'demo-access' || !u || !u.isActive || Number(exp) < Date.now() || !this.companyActive(db, u)) throw unauthorized('Invalid or expired token');
     return u;
   }
 
-  private updateUser(db: Db, actorId: string, u: DbUser, patch: { email?: string; firstName?: string; lastName?: string; role?: Role; isActive?: boolean }) {
+  private updateUser(db: Db, actor: DbUser, u: DbUser, patch: { email?: string; firstName?: string; lastName?: string; role?: Role; isActive?: boolean }) {
     const set = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
     if (!Object.keys(set).length) throw badRequest('Validation failed', {});
-    if (actorId === u.id && patch.role !== undefined && patch.role !== 'ADMIN') throw badRequest('You cannot remove your own admin role');
-    if (actorId === u.id && patch.isActive === false) throw badRequest('You cannot deactivate your own account');
+    if (u.role === 'SUPER_ADMIN' && patch.role !== undefined) throw badRequest("A platform owner's role can't be changed");
+    if (actor.id === u.id && patch.role !== undefined && patch.role !== actor.role) throw badRequest('You cannot change your own role');
+    if (actor.id === u.id && patch.isActive === false) throw badRequest('You cannot deactivate your own account');
     if (patch.email && db.users.some((x) => x.email === patch.email && x.id !== u.id)) throw conflict('A record with this value already exists');
     Object.assign(u, set, { updatedAt: nowIso() });
     if (patch.isActive === false) this.revokeAll(db, u.id);
-    return publicUser(u);
+    return publicUser(db, u);
   }
 
-  private products(db: Db, req: Request, seg: string[], q: Record<string, unknown>, body: Record<string, unknown>, canManage: boolean, idParam: (s: string) => string): Response {
+  private products(db: Db, cid: string, req: Request, seg: string[], q: Record<string, unknown>, body: Record<string, unknown>, canManage: boolean, idParam: (s: string) => string): Response {
     const fields = (v: V, create: boolean) => {
       const out: Partial<Product> = {};
       const sku = v.str('sku', { min: 1, max: 64, optional: !create, re: [/^[A-Za-z0-9._-]+$/, 'SKU may only contain letters, digits, ".", "_" and "-"'], upper: true });
@@ -583,14 +777,15 @@ export class DemoServer {
         .forEach(([k, val]) => { if (val !== undefined) (out as Record<string, unknown>)[k] = val; });
       return out;
     };
+    // SKUs are unique within a company; other companies' products are invisible.
     const skuFree = (sku: string, except?: string) => {
-      if (db.products.some((p) => p.sku === sku && p.id !== except)) throw conflict(`A product with SKU ${sku} already exists`);
+      if (db.products.some((p) => p.companyId === cid && p.sku === sku && p.id !== except)) throw conflict(`A product with SKU ${sku} already exists`);
     };
-    const find = (id: string) => { const p = db.products.find((x) => x.id === id); if (!p) throw notFound('Product not found'); return p; };
-    const update = (p: Product, patch: Partial<Product>) => {
+    const find = (id: string) => { const p = db.products.find((x) => x.id === id && x.companyId === cid); if (!p) throw notFound('Product not found'); return p; };
+    const update = (p: DbProduct, patch: Partial<Product>) => {
       if (patch.sku) skuFree(patch.sku, p.id);
       Object.assign(p, patch, { updatedAt: nowIso() });
-      return p;
+      return out(p);
     };
 
     if (req.method === 'GET' && seg.length === 2) {
@@ -601,21 +796,23 @@ export class DemoServer {
       const pg = v.paging();
       v.done();
       const items = db.products
+        .filter((p) => p.companyId === cid)
         .filter((p) => (!category || (p.category ?? '').toLowerCase() === category.toLowerCase()) && (isActive === undefined || p.isActive === isActive))
         .filter((p) => !search || contains(p.sku, search) || contains(p.name, search))
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(out);
       return { status: 200, body: paginate(items, pg) };
     }
     if (req.method === 'GET' && seg.length === 3) {
       const p = find(idParam(seg[2]));
       const levels = db.warehouses
-        .filter((w) => db.stock[`${p.id}:${w.id}`])
+        .filter((w) => w.companyId === cid && db.stock[`${p.id}:${w.id}`])
         .sort((a, b) => a.code.localeCompare(b.code))
         .map((w) => ({ warehouse: { id: w.id, code: w.code, name: w.name }, s: db.stock[`${p.id}:${w.id}`] }));
       return {
         status: 200,
         body: {
-          ...p,
+          ...out(p),
           totalQuantity: fromMilli(levels.reduce((a, l) => a + l.s.q, 0)),
           stock: levels.map((l) => ({ warehouse: l.warehouse, quantity: fromMilli(l.s.q), updatedAt: l.s.updatedAt })),
         },
@@ -628,12 +825,12 @@ export class DemoServer {
       v.done();
       skuFree(f.sku!);
       const t = nowIso();
-      const p: Product = {
-        id: uuid(), sku: f.sku!, name: f.name!, description: f.description ?? null, category: f.category ?? null, unit: f.unit ?? 'pcs',
+      const p: DbProduct = {
+        id: uuid(), companyId: cid, sku: f.sku!, name: f.name!, description: f.description ?? null, category: f.category ?? null, unit: f.unit ?? 'pcs',
         costPrice: f.costPrice ?? null, salePrice: f.salePrice ?? null, reorderLevel: f.reorderLevel ?? '0', isActive: true, createdAt: t, updatedAt: t,
       };
       db.products.push(p);
-      return { status: 201, body: p };
+      return { status: 201, body: out(p) };
     }
     if (req.method === 'PATCH' && seg.length === 3) {
       const id = idParam(seg[2]);
@@ -647,7 +844,7 @@ export class DemoServer {
     throw notFound(`Route ${req.method} ${req.path} not found`);
   }
 
-  private warehouses(db: Db, req: Request, seg: string[], q: Record<string, unknown>, body: Record<string, unknown>, canManage: boolean, idParam: (s: string) => string): Response {
+  private warehouses(db: Db, cid: string, req: Request, seg: string[], q: Record<string, unknown>, body: Record<string, unknown>, canManage: boolean, idParam: (s: string) => string): Response {
     const fields = (v: V, create: boolean) => {
       const code = v.str('code', { min: 1, max: 32, optional: !create, re: [/^[A-Za-z0-9_-]+$/, 'Code may only contain letters, digits, "_" and "-"'], upper: true });
       const name = v.str('name', { min: 1, max: 200, optional: !create });
@@ -655,17 +852,17 @@ export class DemoServer {
       const isActive = create ? undefined : v.bool('isActive');
       return Object.fromEntries(Object.entries({ code, name, address, isActive }).filter(([, x]) => x !== undefined)) as Partial<Warehouse>;
     };
-    const find = (id: string) => { const w = db.warehouses.find((x) => x.id === id); if (!w) throw notFound('Warehouse not found'); return w; };
+    const find = (id: string) => { const w = db.warehouses.find((x) => x.id === id && x.companyId === cid); if (!w) throw notFound('Warehouse not found'); return w; };
     const codeFree = (code: string, except?: string) => {
-      if (db.warehouses.some((w) => w.code === code && w.id !== except)) throw conflict(`A warehouse with code ${code} already exists`);
+      if (db.warehouses.some((w) => w.companyId === cid && w.code === code && w.id !== except)) throw conflict(`A warehouse with code ${code} already exists`);
     };
-    const update = (w: Warehouse, patch: Partial<Warehouse>) => {
+    const update = (w: DbWarehouse, patch: Partial<Warehouse>) => {
       if (patch.code) codeFree(patch.code, w.id);
       if (patch.isActive === false && Object.entries(db.stock).some(([k, s]) => k.endsWith(`:${w.id}`) && s.q > 0)) {
         throw badRequest('Move or adjust out all stock before deactivating this warehouse');
       }
       Object.assign(w, patch, { updatedAt: nowIso() });
-      return w;
+      return out(w);
     };
 
     if (req.method === 'GET' && seg.length === 2) {
@@ -675,12 +872,14 @@ export class DemoServer {
       const pg = v.paging();
       v.done();
       const items = db.warehouses
+        .filter((w) => w.companyId === cid)
         .filter((w) => isActive === undefined || w.isActive === isActive)
         .filter((w) => !search || contains(w.code, search) || contains(w.name, search))
-        .sort((a, b) => a.code.localeCompare(b.code));
+        .sort((a, b) => a.code.localeCompare(b.code))
+        .map(out);
       return { status: 200, body: paginate(items, pg) };
     }
-    if (req.method === 'GET' && seg.length === 3) return { status: 200, body: find(idParam(seg[2])) };
+    if (req.method === 'GET' && seg.length === 3) return { status: 200, body: out(find(idParam(seg[2]))) };
     if (!canManage) throw forbidden();
     if (req.method === 'POST' && seg.length === 2) {
       const v = new V(body);
@@ -688,9 +887,9 @@ export class DemoServer {
       v.done();
       codeFree(f.code!);
       const t = nowIso();
-      const w: Warehouse = { id: uuid(), code: f.code!, name: f.name!, address: f.address ?? null, isActive: true, createdAt: t, updatedAt: t };
+      const w: DbWarehouse = { id: uuid(), companyId: cid, code: f.code!, name: f.name!, address: f.address ?? null, isActive: true, createdAt: t, updatedAt: t };
       db.warehouses.push(w);
-      return { status: 201, body: w };
+      return { status: 201, body: out(w) };
     }
     if (req.method === 'PATCH' && seg.length === 3) {
       const id = idParam(seg[2]);
@@ -704,9 +903,9 @@ export class DemoServer {
     throw notFound(`Route ${req.method} ${req.path} not found`);
   }
 
-  private lowStock(db: Db) {
+  private lowStock(db: Db, cid: string) {
     return db.products
-      .filter((p) => p.isActive && toMilli(p.reorderLevel) > 0)
+      .filter((p) => p.companyId === cid && p.isActive && toMilli(p.reorderLevel) > 0)
       .map((p) => {
         const total = Object.entries(db.stock).filter(([k]) => k.startsWith(`${p.id}:`)).reduce((a, [, s]) => a + s.q, 0);
         return { p, total };
@@ -755,8 +954,9 @@ export class DemoServer {
       return x ? { id: x.id, code: x.code, name: x.name } : null;
     };
     const u = db.users.find((x) => x.id === m.createdById)!;
+    const { companyId: _c, ...rest } = m;
     return {
-      ...m,
+      ...rest,
       product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit },
       fromWarehouse: w(m.fromWarehouseId),
       toWarehouse: w(m.toWarehouseId),

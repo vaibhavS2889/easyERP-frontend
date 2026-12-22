@@ -1,6 +1,6 @@
 import type { ApiClient } from './client';
 import type {
-  LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
+  Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
   Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput,
 } from './types';
 
@@ -9,10 +9,21 @@ const bool = (v: boolean | undefined) => (v === undefined ? undefined : String(v
 
 /** Typed wrappers for every easyERP-backend route the app uses. */
 export const endpoints = (c: ApiClient) => ({
-  me: () => c.get<User>('/auth/me'),
+  me: () => c.get<Me>('/auth/me'),
   changePassword: (currentPassword: string, newPassword: string) => c.post<void>('/auth/change-password', { currentPassword, newPassword }),
 
-  users: (q: Paging & { search?: string; role?: Role; isActive?: boolean } = {}) =>
+  // Platform owner: client companies
+  companies: (q: Paging & { search?: string; isActive?: boolean } = {}) =>
+    c.get<Page<Company>>('/companies', { ...q, isActive: bool(q.isActive) }),
+  company: (id: string) => c.get<Company>(`/companies/${id}`),
+  createCompany: (b: NewCompanyInput) => c.post<Company & { admin: User }>('/companies', b),
+  updateCompany: (id: string, b: Partial<CompanyInput>) => c.patch<Company>(`/companies/${id}`, b),
+
+  // The signed-in user's own company
+  ownCompany: () => c.get<Company>('/company'),
+  updateOwnCompany: (b: { name?: string; settings?: Partial<CompanySettings> }) => c.patch<Company>('/company', b),
+
+  users: (q: Paging & { search?: string; role?: Role; isActive?: boolean; companyId?: string } = {}) =>
     c.get<Page<User>>('/users', { ...q, isActive: bool(q.isActive) }),
   createUser: (b: NewUserInput) => c.post<User>('/users', b),
   updateUser: (id: string, b: UserUpdate) => c.patch<User>(`/users/${id}`, b),

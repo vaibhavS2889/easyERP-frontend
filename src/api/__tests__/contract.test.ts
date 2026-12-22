@@ -27,6 +27,7 @@ globalThis.localStorage ??= {
 const ADMIN = { email: 'admin@easyerp.local', password: 'ChangeMe123!' };
 const EMPLOYEE = { email: 'employee@easyerp.local', password: 'Demo1234!' };
 const MANAGER = { email: 'manager@easyerp.local', password: 'Demo1234!' };
+const OWNER = { email: 'owner@easyerp.local', password: process.env.OWNER_PASSWORD ?? 'Owner1234!' };
 const uniq = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 
 const targets: [string, () => Transport][] = [['demo server', () => new DemoServer('test', false).transport]];
@@ -143,7 +144,7 @@ describe.each(targets)('%s', (_name, makeTransport) => {
 
   it('protects admins from locking themselves out', async () => {
     const me = await admin.me();
-    expect((await failure(admin.updateUser(me.id, { role: 'MANAGER' }))).message).toBe('You cannot remove your own admin role');
+    expect((await failure(admin.updateUser(me.id, { role: 'MANAGER' }))).message).toBe('You cannot change your own role');
     expect((await failure(admin.deactivateUser(me.id))).message).toBe('You cannot deactivate your own account');
   });
 
@@ -155,6 +156,68 @@ describe.each(targets)('%s', (_name, makeTransport) => {
     expect((await transport({ method: 'POST', path: '/auth/refresh', body: { refreshToken: login.refreshToken } })).status).toBe(401);
     // Reusing the spent token revoked every session, including the one it was rotated into.
     expect((await transport({ method: 'POST', path: '/auth/refresh', body: { refreshToken: next } })).status).toBe(401);
+  });
+
+  it('signs in with the company, its settings and modules', async () => {
+    const r = (await transport({ method: 'POST', path: '/auth/login', body: ADMIN })).body as { user: { companyId: string; company: unknown }; company: Record<string, unknown> };
+    expect(r.company).toMatchObject({ code: 'DEMO', name: 'Demo Company', isActive: true, enabledModules: ['inventory'], settings: { currency: 'INR', timezone: 'Asia/Kolkata', dateFormat: 'DD/MM/YYYY' } });
+    expect(r.user.company).toEqual({ id: r.company.id, code: 'DEMO', name: 'Demo Company' });
+    const me = await admin.me();
+    expect(me.company).toMatchObject({ code: 'DEMO', enabledModules: ['inventory'] });
+    const owner = await signIn(OWNER);
+    const om = await owner.me();
+    expect([om.role, om.companyId, om.company]).toEqual(['SUPER_ADMIN', null, null]);
+  });
+
+  it('keeps the platform owner and company users to their own areas', async () => {
+    const owner = await signIn(OWNER);
+    const inv = await failure(owner.products());
+    expect([inv.status, inv.message]).toEqual([403, 'Sign in as a company user to use this']);
+    expect((await failure(owner.ownCompany())).status).toBe(403);
+    expect((await failure(admin.companies())).status).toBe(403);
+    const noCompany = await failure(owner.createUser({ email: `u${uniq()}@x.io`, password: 'Abcdefg1', firstName: 'a', lastName: 'b', role: 'EMPLOYEE' }));
+    expect([noCompany.status, noCompany.message, noCompany.fieldErrors]).toEqual([400, 'companyId is required', { companyId: ['Required'] }]);
+    const self = await owner.me();
+    expect((await failure(owner.updateUser(self.id, { role: 'ADMIN' }))).message).toBe("A platform owner's role can't be changed");
+  });
+
+  it('creates companies whose data is separate', async () => {
+    const owner = await signIn(OWNER);
+    const code = `T${uniq()}`;
+    const email = `admin.${code.toLowerCase()}@example.com`;
+    const c = await owner.createCompany({
+      code: code.toLowerCase(), name: `Test ${code}`, enabledModules: ['inventory'], settings: { currency: 'USD', dateFormat: 'MM/DD/YYYY' },
+      admin: { email, password: 'Abcdefg1', firstName: 'Tess', lastName: 'Admin' },
+    });
+    expect(c).toMatchObject({ code, enabledModules: ['inventory'], settings: { currency: 'USD', timezone: 'Asia/Kolkata', dateFormat: 'MM/DD/YYYY' }, admin: { email, role: 'ADMIN', companyId: c.id } });
+    expect((await failure(owner.createCompany({ code, name: 'Dup', admin: { email: `x${uniq()}@x.io`, password: 'Abcdefg1', firstName: 'a', lastName: 'b' } }))).status).toBe(409);
+
+    const theirs = await signIn({ email, password: 'Abcdefg1' });
+    expect((await theirs.products()).total).toBe(0);
+    const bolt = (await admin.products({ search: 'BOLT-M8' })).items[0];
+    expect((await failure(theirs.product(bolt.id))).status).toBe(404);
+    // SKUs are unique per company, so another company can reuse one.
+    expect((await theirs.createProduct({ sku: 'BOLT-M8', name: 'Their bolt', unit: 'pcs', reorderLevel: '0' })).sku).toBe('BOLT-M8');
+    expect((await admin.users({ search: email })).total).toBe(0);
+    expect((await owner.users({ companyId: c.id })).items.map((u) => u.email)).toEqual([email]);
+
+    // Switching the module off locks inventory; switching the company off locks sign-in.
+    await owner.updateCompany(c.id, { enabledModules: [] });
+    const off = await failure(theirs.products());
+    expect([off.status, off.message]).toEqual([403, 'The inventory module is not enabled for your company']);
+    await owner.updateCompany(c.id, { isActive: false });
+    const locked = await failure(new ApiClient(transport, `t${n++}`).login(email, 'Abcdefg1'));
+    expect([locked.status, locked.message]).toEqual([401, 'Your company account is inactive']);
+  });
+
+  it('lets a company admin change name and settings, merging the settings', async () => {
+    const before = await admin.ownCompany();
+    const bad = await failure(admin.updateOwnCompany({ settings: { currency: 'rupee' } }));
+    expect(bad.fieldErrors.settings).toEqual(['Use a 3-letter ISO currency code, e.g. INR']);
+    const after = await admin.updateOwnCompany({ settings: { dateFormat: 'YYYY-MM-DD' } });
+    expect(after.settings).toEqual({ ...before.settings, dateFormat: 'YYYY-MM-DD' });
+    expect((await failure((await signIn(MANAGER)).updateOwnCompany({ name: 'x' }))).status).toBe(403);
+    await admin.updateOwnCompany({ settings: before.settings });
   });
 
   it('caps page size at 100', async () => {

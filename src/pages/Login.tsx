@@ -3,8 +3,9 @@ import { backendLabel, defaultBackend, httpTransport, ApiClient } from '../api/c
 import { ErrorNote, Field, useSubmit } from '../components/ui';
 import { useSession } from '../session';
 
+const OWNER_ACCOUNT = { email: 'owner@easyerp.local', password: 'Owner1234!', role: 'Platform owner', note: 'manages client companies' };
 const DEMO_ACCOUNTS = [
-  { email: 'admin@easyerp.local', password: 'ChangeMe123!', role: 'Admin', note: 'full access' },
+  { email: 'admin@easyerp.local', password: 'ChangeMe123!', role: 'Admin', note: 'Demo Company: full access' },
   { email: 'manager@easyerp.local', password: 'Demo1234!', role: 'Manager', note: 'manages inventory, views users' },
   { email: 'employee@easyerp.local', password: 'Demo1234!', role: 'Employee', note: 'receipts, issues, transfers' },
   { email: 'inactive@easyerp.local', password: 'Demo1234!', role: 'Deactivated', note: 'sign-in is refused' },
@@ -23,7 +24,7 @@ export default function Login() {
       <div className="login-card">
         <div className="brand dark"><span className="logo">e</span>easyERP</div>
         <h1>Sign in</h1>
-        <p className="muted">Inventory and user management, connected to the easyERP API.</p>
+        <p className="muted">Inventory and user management for your company, connected to the easyERP API.</p>
 
         <form onSubmit={submit}>
           <Field label="Email" error={fieldErrors.email}>
@@ -38,7 +39,8 @@ export default function Login() {
 
         <div className="demo-accounts">
           <div className="field-label">Test accounts from the backend seed (when SEED_DEMO=true): click to fill</div>
-          {DEMO_ACCOUNTS.map((a) => (
+          {/* The live platform owner has a private password, so only the demo offers that account. */}
+          {[...(backend.mode === 'demo' ? [OWNER_ACCOUNT] : []), ...DEMO_ACCOUNTS].map((a) => (
             <button key={a.email} type="button" className="demo-account" onClick={() => { setEmail(a.email); setPassword(a.password); }}>
               <strong>{a.role}</strong> <span className="mono">{a.email}</span>
               <span className="muted small">{a.note}</span>

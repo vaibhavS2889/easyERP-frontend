@@ -3,7 +3,7 @@ import { all } from '../api/endpoints';
 import type { Movement, Product, StockRow, Warehouse } from '../api/types';
 import { GroupedBars, RankBars } from '../components/charts';
 import { Card, ErrorNote, PageHeader, Stat } from '../components/ui';
-import { compact, count, fmtDateTime, localDay, money, qty } from '../lib/format';
+import { addDays, compact, count, dayOf, dayStart, fmtDateTime, fmtDayMonth, hourNow, money, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
 import { MovementBadge, MovementEffect, ProductLink, userName } from './shared';
 
@@ -12,11 +12,10 @@ const ORANGE = '#f47230';
 const DAYS = 14;
 
 export default function Dashboard() {
-  const { user, can } = useSession();
-  const since = new Date();
-  since.setHours(0, 0, 0, 0);
-  since.setDate(since.getDate() - (DAYS - 1));
-  const sinceIso = since.toISOString();
+  const { user, company, can } = useSession();
+  // Days are counted in the company's timezone.
+  const firstDay = addDays(dayOf(new Date()), -(DAYS - 1));
+  const sinceIso = dayStart(firstDay);
 
   const { data, error, loading } = useLoad(async (api) => {
     const [products, stock, warehouses, low, movements] = await Promise.all([
@@ -29,9 +28,9 @@ export default function Dashboard() {
     return { products, stock, warehouses, low: low.items, movements };
   }, []);
 
-  const hour = new Date().getHours();
+  const hour = hourNow();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-  const header = <PageHeader title={`${greet}, ${user?.firstName}`} sub="Live from the inventory API: stock on hand, value at cost, low stock and recent movements." />;
+  const header = <PageHeader title={`${greet}, ${user?.firstName}`} sub={`${company?.name ?? 'Your company'}: stock on hand, value at cost, low stock and recent movements.`} />;
   if (!data) return <>{header}{loading ? <div className="card muted">Loading…</div> : <ErrorNote error={error} />}</>;
 
   const cost = new Map(data.products.map((p) => [p.id, Number(p.costPrice ?? 0)]));
@@ -50,16 +49,16 @@ export default function Dashboard() {
 
   // Stock in vs out per day, valued at cost. Transfers move stock between warehouses, so they are neither.
   const days: string[] = [];
-  for (let i = 0; i < DAYS; i++) { const d = new Date(since); d.setDate(d.getDate() + i); days.push(localDay(d)); }
+  for (let i = 0; i < DAYS; i++) days.push(addDays(firstDay, i));
   const inV = days.map(() => 0);
   const outV = days.map(() => 0);
   for (const m of data.movements) {
     if (m.type === 'TRANSFER') continue;
-    const i = days.indexOf(localDay(new Date(m.createdAt)));
+    const i = days.indexOf(dayOf(m.createdAt));
     if (i < 0) continue;
     if (m.toWarehouse) inV[i] += valueOf(m.productId, m.quantity); else outV[i] += valueOf(m.productId, m.quantity);
   }
-  const dayLabel = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const dayLabel = fmtDayMonth;
 
   const weekAgo = Date.now() - 7 * 86400000;
   const week = data.movements.filter((m) => Date.parse(m.createdAt) >= weekAgo);

@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { ApiClient, ApiError, httpTransport, loadBackend, saveBackend, type Backend } from './api/client';
 import { endpoints, type Api } from './api/endpoints';
 import { DemoServer } from './api/mock';
-import type { Role, User } from './api/types';
+import type { Company, ModuleName, Role, User } from './api/types';
+import { applyCompanySettings } from './lib/format';
 
 interface Toast { id: number; kind: 'ok' | 'error'; text: string }
 
@@ -13,6 +14,9 @@ interface Session {
   api: Api;
   user: User | null;
   setUser: (u: User) => void;
+  /** The user's company with settings and modules; null for the platform owner (and when signed out). */
+  company: Company | null;
+  setCompany: (c: Company) => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   /** Sign out locally after the server ended the session (e.g. password change). */
@@ -25,19 +29,32 @@ interface Session {
   fail: (e: unknown) => void;
 }
 
-/** What the backend lets each role do (see easyERP-backend routes). */
+/** What the backend lets each role do (see easyERP-backend routes), given the company's modules. */
 export interface Capabilities {
+  /** The platform owner: manages client companies, has no company data of their own. */
+  platformOwner: boolean;
+  /** The company has this module switched on. */
+  module: Record<ModuleName, boolean>;
   manageInventory: boolean;
   adjustStock: boolean;
   viewUsers: boolean;
   manageUsers: boolean;
+  /** Change the company's own name and settings. */
+  manageCompany: boolean;
 }
-export const capabilities = (role: Role | undefined): Capabilities => ({
-  manageInventory: role === 'ADMIN' || role === 'MANAGER',
-  adjustStock: role === 'ADMIN' || role === 'MANAGER',
-  viewUsers: role === 'ADMIN' || role === 'MANAGER',
-  manageUsers: role === 'ADMIN',
-});
+export const capabilities = (role: Role | undefined, company: Company | null): Capabilities => {
+  const inventory = !!company?.enabledModules.includes('inventory');
+  const companyStaff = role === 'ADMIN' || role === 'MANAGER';
+  return {
+    platformOwner: role === 'SUPER_ADMIN',
+    module: { inventory },
+    manageInventory: inventory && companyStaff,
+    adjustStock: inventory && companyStaff,
+    viewUsers: role === 'SUPER_ADMIN' || companyStaff,
+    manageUsers: role === 'SUPER_ADMIN' || role === 'ADMIN',
+    manageCompany: role === 'ADMIN' && !!company,
+  };
+};
 
 const Ctx = createContext<Session | null>(null);
 let demo: DemoServer | null = null;
@@ -55,6 +72,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const client = useMemo(() => makeClient(backend), [backend]);
   const api = useMemo(() => endpoints(client), [client]);
   const [user, setUserState] = useState<User | null>(client.user);
+  const [company, setCompanyState] = useState<Company | null>(client.company);
+  // Formatting helpers read the settings directly, so set them before children render.
+  applyCompanySettings(company?.settings);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
   const notify = useCallback((text: string, kind: Toast['kind'] = 'ok') => {
@@ -70,11 +90,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setUserState(client.user);
-    client.onSignedOut = () => { setUserState(null); notify('Your session ended. Please sign in again.', 'error'); };
-    // Pick up role or name changes made by an admin since the last visit.
-    if (client.user) client.get<User>('/auth/me').then((u) => { client.setUser(u); setUserState(u); }).catch(() => undefined);
+    setCompanyState(client.company);
+    client.onSignedOut = () => { setUserState(null); setCompanyState(null); notify('Your session ended. Please sign in again.', 'error'); };
+    // Pick up role, name, module or settings changes made since the last visit.
+    if (client.user) {
+      endpoints(client).me().then((me) => { client.setMe(me); setUserState(client.user); setCompanyState(client.company); }).catch(() => undefined);
+    }
     return () => { client.onSignedOut = null; };
   }, [client, notify]);
+
+  const signedOut = () => { setUserState(null); setCompanyState(null); };
 
   const value = useMemo<Session>(() => ({
     backend,
@@ -83,15 +108,28 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     api,
     user,
     setUser: (u) => { client.setUser(u); setUserState(u); },
-    login: async (email, password) => { setUserState(await client.login(email, password)); },
-    logout: async () => { await client.logout(); setUserState(null); },
-    endSession: (message) => { client.endSession(); setUserState(null); if (message) notify(message); },
-    resetDemo: backend.mode === 'demo' ? () => { demo?.reset(); client.endSession(); setUserState(null); notify('Demo data reset'); } : null,
-    can: capabilities(user?.role),
+    company,
+    setCompany: (c) => {
+      client.setCompany(c);
+      if (client.user) client.setUser({ ...client.user, company: { id: c.id, code: c.code, name: c.name } });
+      setCompanyState(c);
+      setUserState(client.user);
+    },
+    login: async (email, password) => {
+      const r = await client.login(email, password);
+      setCompanyState(r.company);
+      setUserState(r.user);
+    },
+    // The next person to sign in starts on the home page, not wherever the last one was.
+    logout: async () => { await client.logout(); signedOut(); window.location.hash = '#/'; },
+    endSession: (message) => { client.endSession(); signedOut(); if (message) notify(message); },
+    resetDemo: backend.mode === 'demo' ? () => { demo?.reset(); client.endSession(); signedOut(); notify('Demo data reset'); } : null,
+    can: capabilities(user?.role, company),
     toasts,
     notify,
     fail,
-  }), [backend, client, api, user, toasts, notify, fail]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [backend, client, api, user, company, toasts, notify, fail]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

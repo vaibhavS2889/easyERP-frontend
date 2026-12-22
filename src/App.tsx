@@ -3,6 +3,8 @@ import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { backendLabel } from './api/client';
 import { Card } from './components/ui';
 import { SessionProvider, useSession } from './session';
+import Companies from './pages/Companies';
+import CompanySettingsPage from './pages/CompanySettingsPage';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import Movements from './pages/Movements';
@@ -13,23 +15,34 @@ import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
 
-const NAV = [
-  { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview' },
-  { path: '/stock', label: 'Stock', icon: '▦', group: 'Inventory' },
-  { path: '/movements', label: 'Movements', icon: '⇄', group: 'Inventory' },
-  { path: '/products', label: 'Products', icon: '☰', group: 'Inventory' },
-  { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory' },
-  { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' as const },
+type Need = 'company' | 'owner' | 'inventory' | 'viewUsers' | 'manageCompany';
+const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
+  { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
+  { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
+  { path: '/stock', label: 'Stock', icon: '▦', group: 'Inventory', need: 'inventory' },
+  { path: '/movements', label: 'Movements', icon: '⇄', group: 'Inventory', need: 'inventory' },
+  { path: '/products', label: 'Products', icon: '☰', group: 'Inventory', need: 'inventory' },
+  { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory', need: 'inventory' },
+  { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
+  { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
   { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
 ];
 
 function Shell() {
-  const { user, backend, logout, toasts, can } = useSession();
+  const { user, company, backend, logout, toasts, can } = useSession();
   if (!user) return <><Login /><Toasts toasts={toasts} /></>;
 
-  const nav = NAV.filter((n) => !n.need || can[n.need]);
+  const has: Record<Need, boolean> = {
+    company: !can.platformOwner,
+    owner: can.platformOwner,
+    inventory: can.module.inventory,
+    viewUsers: can.viewUsers,
+    manageCompany: can.manageCompany,
+  };
+  const nav = NAV.filter((n) => !n.need || has[n.need]);
   const groups = [...new Set(nav.map((n) => n.group))];
   const guard = (ok: boolean, el: ReactElement) => (ok ? el : <NoAccess />);
+  const inventory = (el: ReactElement) => (can.module.inventory ? el : <ModuleOff />);
 
   return (
     <div className="app">
@@ -46,14 +59,14 @@ function Shell() {
               ))}
             </div>
           ))}
-          <div className="nav-group">
+          {!can.platformOwner && <div className="nav-group">
             <div className="nav-group-label">Planned · not in API yet</div>
             {PLANNED.map((p) => (
               <NavLink key={p.key} to={`/planned/${p.key}`} className={({ isActive }) => (isActive ? 'nav-item planned active' : 'nav-item planned')}>
                 <span className="nav-icon" aria-hidden>{p.icon}</span>{p.label}
               </NavLink>
             ))}
-          </div>
+          </div>}
         </nav>
         <div className="sidebar-foot muted small">easyERP-backend API v1</div>
       </aside>
@@ -62,6 +75,9 @@ function Shell() {
           <span className={`conn ${backend.mode}`} title={backend.mode === 'demo' ? 'Built-in demo server: same API contract, data kept in this browser' : 'Connected to easyERP-backend'}>
             <span className={`dot ${backend.mode}`} />{backend.mode === 'demo' ? 'Demo data · in this browser' : `Live API · ${backendLabel(backend)}`}
           </span>
+          {company
+            ? <span className="company-chip" title={`Company code ${company.code}`}>{company.name}</span>
+            : <span className="company-chip owner">Platform owner</span>}
           <div className="spacer" />
           <span className="who">
             <strong>{user.firstName} {user.lastName}</strong>
@@ -71,13 +87,15 @@ function Shell() {
         </header>
         <main className="content">
           <Routes>
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/stock" element={<Stock />} />
-            <Route path="/movements" element={<Movements />} />
-            <Route path="/products" element={<Products />} />
-            <Route path="/products/:id" element={<ProductDetail />} />
-            <Route path="/warehouses" element={<Warehouses />} />
+            <Route path="/" element={can.platformOwner ? <Navigate to="/companies" replace /> : can.module.inventory ? <Dashboard /> : <NoModules />} />
+            <Route path="/companies" element={guard(can.platformOwner, <Companies />)} />
+            <Route path="/stock" element={inventory(<Stock />)} />
+            <Route path="/movements" element={inventory(<Movements />)} />
+            <Route path="/products" element={inventory(<Products />)} />
+            <Route path="/products/:id" element={inventory(<ProductDetail />)} />
+            <Route path="/warehouses" element={inventory(<Warehouses />)} />
             <Route path="/users" element={guard(can.viewUsers, <Users />)} />
+            <Route path="/company" element={guard(can.manageCompany, <CompanySettingsPage />)} />
             <Route path="/profile" element={<Profile />} />
             <Route path="/planned/:key" element={<Planned />} />
             <Route path="*" element={<Navigate to="/" />} />
@@ -102,7 +120,31 @@ function NoAccess() {
   return (
     <Card className="empty-state">
       <h2>No access</h2>
-      <p className="muted">The {user && ROLE_LABEL[user.role]} role cannot open this page. Sign in as an admin or manager.</p>
+      <p className="muted">The {user && ROLE_LABEL[user.role]} role cannot open this page.</p>
+    </Card>
+  );
+}
+
+function ModuleOff() {
+  const { can, company } = useSession();
+  return (
+    <Card className="empty-state">
+      <h2>{can.platformOwner ? 'Company data only' : 'Inventory is not switched on'}</h2>
+      <p className="muted">{can.platformOwner
+        ? 'Inventory belongs to each client company. Sign in as one of its users to see it.'
+        : `${company?.name ?? 'Your company'} doesn't have the Inventory module. Ask easyERP to switch it on.`}</p>
+    </Card>
+  );
+}
+
+/** Home page for a company with no modules switched on yet. */
+function NoModules() {
+  const { user, company, can } = useSession();
+  return (
+    <Card className="empty-state">
+      <h2>Welcome, {user?.firstName}</h2>
+      <p className="muted">{company?.name} has no modules switched on yet, so there's nothing to show here. easyERP turns modules on for your company.</p>
+      <p className="muted">{can.manageCompany ? 'Meanwhile you can add your team under Users and set your currency and date format under Company settings.' : 'You can update your name and password under My profile.'}</p>
     </Card>
   );
 }

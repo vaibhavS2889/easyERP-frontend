@@ -3,8 +3,41 @@
  * come back as strings so no precision is lost; convert with Number() only for display.
  */
 
-export type Role = 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
-export const ROLES: Role[] = ['ADMIN', 'MANAGER', 'EMPLOYEE'];
+/** SUPER_ADMIN is the platform owner: manages client companies and belongs to none. */
+export type Role = 'SUPER_ADMIN' | 'ADMIN' | 'MANAGER' | 'EMPLOYEE';
+export type CompanyRole = Exclude<Role, 'SUPER_ADMIN'>;
+export const COMPANY_ROLES: CompanyRole[] = ['ADMIN', 'MANAGER', 'EMPLOYEE'];
+
+/** Modules a company can be given. Users, profile and company settings are always available. */
+export type ModuleName = 'inventory';
+export const MODULES: { key: ModuleName; label: string; help: string }[] = [
+  { key: 'inventory', label: 'Inventory', help: 'Products, warehouses, stock and movements' },
+];
+
+export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
+export const DATE_FORMATS: DateFormat[] = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];
+
+/** Per-company preferences; the API always returns every key, with defaults filled in. */
+export interface CompanySettings {
+  currency: string;
+  timezone: string;
+  dateFormat: DateFormat;
+}
+export const DEFAULT_SETTINGS: CompanySettings = { currency: 'INR', timezone: 'Asia/Kolkata', dateFormat: 'DD/MM/YYYY' };
+
+export interface CompanyRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface Company extends CompanyRef {
+  isActive: boolean;
+  enabledModules: ModuleName[];
+  settings: CompanySettings;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface User {
   id: string;
@@ -16,7 +49,13 @@ export interface User {
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Null only for the platform owner. */
+  companyId: string | null;
+  company: CompanyRef | null;
 }
+
+/** `/auth/me`: the user with their full company (settings and modules), or null for the platform owner. */
+export type Me = Omit<User, 'company'> & { company: Company | null };
 
 export interface Tokens {
   accessToken: string;
@@ -27,6 +66,7 @@ export interface Tokens {
 
 export interface LoginResult extends Tokens {
   user: User;
+  company: Company | null;
 }
 
 export interface Page<T> {
@@ -140,14 +180,29 @@ export interface NewUserInput {
   firstName: string;
   lastName: string;
   role: Role;
+  /** Platform owner only: the company to add a company user to. */
+  companyId?: string;
 }
 
 export interface UserUpdate {
   email?: string;
   firstName?: string;
   lastName?: string;
-  role?: Role;
+  role?: CompanyRole;
   isActive?: boolean;
+}
+
+export interface CompanyInput {
+  code: string;
+  name: string;
+  isActive?: boolean;
+  enabledModules?: ModuleName[];
+  settings?: Partial<CompanySettings>;
+}
+
+export interface NewCompanyInput extends CompanyInput {
+  /** The company's first admin, created together with it. */
+  admin: { email: string; password: string; firstName: string; lastName: string };
 }
 
 /** Error body: `{ error: { code, message, details? } }`. */
