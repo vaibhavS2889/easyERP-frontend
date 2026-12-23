@@ -58,6 +58,18 @@ src/pages/*            One file per screen
 src/components/*       Tables, forms, modal, charts
 ```
 
+## Branches and environments
+
+The frontend follows the same flow as easyERP-backend:
+
+| Branch | What it is | Site (Vercel) | Backend (Railway) |
+| --- | --- | --- | --- |
+| `develop` | Integration: approved changes land here first | develop's branch URL (Vercel login required) | development environment; demo data until its URL is set |
+| `staging` | What we show people | https://easyerp-kappa.vercel.app | staging: `https://easyerp-backend-production.up.railway.app` |
+| `main` | Reserved for production, once there are production users | none yet | none yet |
+
+Changes go: feature branch → pull request into `develop` → pull request from `develop` into `staging` → later `staging` into `main`. The API address comes from `VITE_API_URL`, set per environment in the Vercel project (production = staging's backend; a preview value for the `develop` branch once the development backend is live).
+
 ## Deploying
 
 Vercel builds this repository with `npm run build` and serves `dist/` (see `vercel.json`). `VITE_API_URL` in the Vercel project's environment variables connects the deployed site to the backend on Railway; the site's URL must be in the backend's `CORS_ORIGIN` (preview deployments' URLs are not, so previews can't sign in to the live API; use demo data there).
