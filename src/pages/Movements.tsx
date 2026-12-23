@@ -131,7 +131,14 @@ export function MovementForm({ initial, onClose, onSaved }: {
   const product = cat?.products.find((p) => p.id === productId);
   // Live stock for the chosen product, so the user sees what is available before posting.
   const onHand = useLoad(async (a) => (productId ? (await a.product(productId)).stock : []), [productId]);
-  const at = (w: string) => onHand.data?.find((s) => s.warehouse.id === w)?.quantity ?? '0';
+  // null until this product's stock has loaded: never show 0, or the last product's figure, in the meantime.
+  const stockKnown = !onHand.loading && !onHand.error && onHand.data !== null;
+  const at = (w: string) => (stockKnown ? onHand.data!.find((s) => s.warehouse.id === w)?.quantity ?? '0' : null);
+  const onHandHint = (w: string) => {
+    const q = at(w);
+    if (q !== null) return `On hand: ${qty(q)} ${unit}`;
+    return onHand.error ? 'On hand: couldn\'t load' : 'On hand: loading…';
+  };
 
   const { busy, submit, fieldErrors: fe, general } = useSubmit(() => {
     const common = { productId, ...(reference.trim() ? { reference: reference.trim() } : {}) };
@@ -144,7 +151,7 @@ export function MovementForm({ initial, onClose, onSaved }: {
   }, (m) => { notify(`${MOVEMENT_LABEL[m.type]} recorded: ${m.product.sku} ${qty(m.quantity)} ${m.product.unit}`); onSaved(m); });
 
   const unit = product?.unit ?? '';
-  const delta = type === 'ADJUSTMENT' && warehouseId && quantity && !Number.isNaN(Number(quantity)) ? Number(quantity) - Number(at(warehouseId)) : null;
+  const delta = type === 'ADJUSTMENT' && warehouseId && quantity && !Number.isNaN(Number(quantity)) && at(warehouseId) !== null ? Number(quantity) - Number(at(warehouseId)) : null;
 
   return (
     <Modal title="Record stock movement" onClose={onClose}>
@@ -171,14 +178,14 @@ export function MovementForm({ initial, onClose, onSaved }: {
         </Field>
         <div className="grid-2">
           <Field label={type === 'TRANSFER' ? 'From warehouse *' : 'Warehouse *'} error={fe.warehouseId ?? fe.fromWarehouseId}
-            hint={productId && warehouseId ? `On hand: ${qty(at(warehouseId))} ${unit}` : undefined}>
+            hint={productId && warehouseId ? onHandHint(warehouseId) : undefined}>
             <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
               <option value="">Select…</option>
               {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
             </select>
           </Field>
           {type === 'TRANSFER' ? (
-            <Field label="To warehouse *" error={fe.toWarehouseId} hint={productId && toWarehouseId ? `On hand: ${qty(at(toWarehouseId))} ${unit}` : undefined}>
+            <Field label="To warehouse *" error={fe.toWarehouseId} hint={productId && toWarehouseId ? onHandHint(toWarehouseId) : undefined}>
               <select value={toWarehouseId} onChange={(e) => setToWarehouseId(e.target.value)} required>
                 <option value="">Select…</option>
                 {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
