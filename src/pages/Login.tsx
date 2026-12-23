@@ -24,7 +24,7 @@ export default function Login() {
       <div className="login-card">
         <div className="brand dark"><span className="logo">e</span>easyERP</div>
         <h1>Sign in</h1>
-        <p className="muted">Inventory and user management for your company, connected to the easyERP API.</p>
+        <p className="muted">Know what you have, where it is, and when to reorder.</p>
 
         <form onSubmit={submit}>
           <Field label="Email" error={fieldErrors.email}>

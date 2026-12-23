@@ -25,7 +25,7 @@ export default function Warehouses() {
 
   return (
     <>
-      <PageHeader title="Warehouses" sub="Locations that hold stock. A warehouse can only be closed once it is empty.">
+      <PageHeader title="Warehouses" sub="The places you keep goods: a godown, a shop's back room, a branch. A warehouse can only be closed once it's empty.">
         {can.manageInventory ? <button className="btn primary" onClick={() => setParams({ new: '1' })}>+ New warehouse</button> : <Locked what="Managers and admins add warehouses" />}
       </PageHeader>
       <ApiTable

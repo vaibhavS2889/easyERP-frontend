@@ -2,10 +2,11 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError } from '../api/client';
 import type { Page } from '../api/types';
 
-export function PageHeader({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
+export function PageHeader({ title, sub, children, crumbs }: { title: string; sub?: ReactNode; children?: ReactNode; crumbs?: ReactNode }) {
   return (
     <div className="page-header">
       <div>
+        {crumbs && <div className="crumbs">{crumbs}</div>}
         <h1>{title}</h1>
         {sub && <p className="muted">{sub}</p>}
       </div>
@@ -27,11 +28,11 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key:
   );
 }
 
-export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral';
-const ICON: Record<Tone, string> = { good: '✓', warn: '!', bad: '✕', info: '•', neutral: '○' };
+export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral' | 'count';
+const ICON: Record<Tone, string> = { good: '✓', warn: '!', bad: '✕', info: '•', neutral: '○', count: '•' };
 
-export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`badge ${tone}`}><span aria-hidden>{ICON[tone]}</span>{children}</span>;
+export function Badge({ tone, children, plain }: { tone: Tone; children: ReactNode; plain?: boolean }) {
+  return <span className={`badge ${tone}`}>{!plain && <span aria-hidden>{ICON[tone]}</span>}{children}</span>;
 }
 
 export const ActiveBadge = ({ active }: { active: boolean }) => <Badge tone={active ? 'good' : 'neutral'}>{active ? 'Active' : 'Inactive'}</Badge>;
@@ -60,7 +61,7 @@ export interface Column<T> {
 /** A table whose rows come one page at a time from the API. */
 export function ApiTable<T>({ page, columns, rowKey, onRow, onPage, loading, error, empty = 'Nothing here yet.', tools }: {
   page: Page<T> | null; columns: Column<T>[]; rowKey: (r: T) => string; onRow?: (r: T) => void; onPage?: (p: number) => void;
-  loading?: boolean; error?: Error | null; empty?: string; tools?: ReactNode;
+  loading?: boolean; error?: Error | null; empty?: ReactNode; tools?: ReactNode;
 }) {
   const rows = page?.items ?? [];
   return (
@@ -103,10 +104,10 @@ export function Field({ label, children, hint, error }: { label: string; childre
   );
 }
 
-export function Stat({ label, value, sub, tone }: { label: string; value: string; sub?: ReactNode; tone?: 'bad' | 'warn' }) {
+export function Stat({ label, value, sub, tone, help }: { label: string; value: string; sub?: ReactNode; tone?: 'bad' | 'warn'; help?: string }) {
   return (
     <div className="stat">
-      <div className="stat-label">{label}</div>
+      <div className="stat-label">{label}{help && <Help text={help} />}</div>
       <div className={`stat-value ${tone ? 'text-' + tone : ''}`}>{value}</div>
       {sub && <div className="stat-sub">{sub}</div>}
     </div>
@@ -153,4 +154,9 @@ export function useSubmit<T>(run: () => Promise<T>, onDone: (r: T) => void) {
   const fieldErrors = error instanceof ApiError ? error.fieldErrors : {};
   const general = error && !Object.keys(fieldErrors).length ? error : null;
   return { busy, submit, fieldErrors, general };
+}
+
+/** A small "?" that explains a term on hover or focus. */
+export function Help({ text }: { text: string }) {
+  return <span className="help" tabIndex={0} title={text} aria-label={text}>?</span>;
 }

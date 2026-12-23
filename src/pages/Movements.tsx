@@ -4,7 +4,7 @@ import { MOVEMENT_TYPES, type Movement, type MovementType, type NewMovement } fr
 import { ApiTable, ErrorNote, Field, Modal, PageHeader, useSubmit } from '../components/ui';
 import { dayEnd, dayStart, fmtDateTime, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
-import { MOVEMENT_LABEL, MovementBadge, MovementEffect, ProductLink, useCatalog, userName } from './shared';
+import { MOVEMENT_ACTION, MOVEMENT_HINT, MOVEMENT_SAVE, MOVEMENT_LABEL, MOVEMENT_TERM, MovementBadge, MovementEffect, MovementIcon, ProductLink, useCatalog, userName } from './shared';
 
 export default function Movements() {
   const [params, setParams] = useSearchParams();
@@ -41,19 +41,23 @@ export default function Movements() {
 
   return (
     <>
-      <PageHeader title="Stock movements" sub="Append-only ledger. A mistake is corrected with another movement, never edited.">
-        <button className="btn primary" onClick={() => openNew('RECEIPT')}>+ New movement</button>
+      <PageHeader title="Stock in & out" sub="Every change to stock, with who made it and when. Entries can't be edited: to fix a mistake, record another one.">
+        <button className="btn" onClick={() => openNew('TRANSFER')}>Move stock</button>
+        <button className="btn primary" onClick={() => openNew('RECEIPT')}>+ Record stock</button>
       </PageHeader>
       <ApiTable
         page={list.data} loading={list.loading} error={list.error} rowKey={(m) => m.id} onPage={setPage} onRow={setSelected}
-        empty={filtered ? 'No movements match these filters.' : 'No movements yet.'}
+        empty={filtered ? 'Nothing matches these filters.' : (
+          <span className="empty-cta"><strong>Nothing recorded yet</strong>Start by recording the goods you have today.
+            <button type="button" className="btn primary" onClick={() => openNew('RECEIPT')}>Record goods in</button></span>
+        )}
         tools={<div className="row gap wrap">
           <select value={filter.type ?? ''} onChange={(e) => setFilter('type', e.target.value)} aria-label="Type">
             <option value="">All types</option>
             {MOVEMENT_TYPES.map((t) => <option key={t} value={t}>{MOVEMENT_LABEL[t]}</option>)}
           </select>
           <select value={filter.productId ?? ''} onChange={(e) => setFilter('productId', e.target.value)} aria-label="Product">
-            <option value="">All products</option>
+            <option value="">All items</option>
             {cat?.products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
           </select>
           <select value={filter.warehouseId ?? ''} onChange={(e) => setFilter('warehouseId', e.target.value)} aria-label="Warehouse">
@@ -67,8 +71,8 @@ export default function Movements() {
         columns={[
           { key: 'when', label: 'When', render: (m) => fmtDateTime(m.createdAt) },
           { key: 'type', label: 'Type', render: (m) => <MovementBadge type={m.type} /> },
-          { key: 'product', label: 'Product', render: (m) => <ProductLink p={m.product} /> },
-          { key: 'eff', label: 'Effect', render: (m) => <MovementEffect m={m} /> },
+          { key: 'product', label: 'Item', render: (m) => <ProductLink p={m.product} /> },
+          { key: 'eff', label: 'What changed', render: (m) => <MovementEffect m={m} /> },
           { key: 'ref', label: 'Reference', render: (m) => m.reference ?? '' },
           { key: 'by', label: 'By', render: (m) => userName(m.createdBy) },
         ]}
@@ -86,13 +90,13 @@ export default function Movements() {
 function MovementDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const { data: m, error } = useLoad((api) => api.movement(id), [id]);
   return (
-    <Modal title="Stock movement" onClose={onClose}>
+    <Modal title="Stock entry" onClose={onClose}>
       <ErrorNote error={error} />
       {m && (
         <dl className="kv-grid">
           <dt>Type</dt><dd><MovementBadge type={m.type} /></dd>
-          <dt>Product</dt><dd><ProductLink p={m.product} /></dd>
-          <dt>Effect</dt><dd><MovementEffect m={m} /></dd>
+          <dt>Item</dt><dd><ProductLink p={m.product} /></dd>
+          <dt>What changed</dt><dd><MovementEffect m={m} /></dd>
           {m.fromWarehouse && <><dt>From</dt><dd>{m.fromWarehouse.code} · {m.fromWarehouse.name}</dd></>}
           {m.toWarehouse && <><dt>To</dt><dd>{m.toWarehouse.code} · {m.toWarehouse.name}</dd></>}
           <dt>Reference</dt><dd>{m.reference ?? '—'}</dd>
@@ -101,17 +105,11 @@ function MovementDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <dt>ID</dt><dd className="mono">{m.id}</dd>
         </dl>
       )}
-      <p className="muted small">Movements cannot be edited or deleted. To correct this one, record another movement.</p>
+      <p className="muted small">Entries can't be edited or deleted. To correct this one, record another entry.</p>
     </Modal>
   );
 }
 
-const HELP: Record<MovementType, string> = {
-  RECEIPT: 'Goods arriving into a warehouse, e.g. against a purchase order.',
-  ISSUE: 'Goods leaving a warehouse, e.g. to production or a customer.',
-  TRANSFER: 'Move goods between two warehouses. Total stock is unchanged.',
-  ADJUSTMENT: 'Enter the physically counted quantity; the difference is recorded. A reason is required.',
-};
 
 export function MovementForm({ initial, onClose, onSaved }: {
   initial: { type?: MovementType; productId?: string; warehouseId?: string }; onClose: () => void; onSaved: (m: Movement) => void;
@@ -148,31 +146,33 @@ export function MovementForm({ initial, onClose, onSaved }: {
     else if (type === 'ADJUSTMENT') body = { type, ...common, warehouseId, countedQuantity: quantity, note: n };
     else body = { type, ...common, warehouseId, quantity, ...(n ? { note: n } : {}) };
     return api.createMovement(body);
-  }, (m) => { notify(`${MOVEMENT_LABEL[m.type]} recorded: ${m.product.sku} ${qty(m.quantity)} ${m.product.unit}`); onSaved(m); });
+  }, (m) => { notify(`${MOVEMENT_ACTION[m.type]} saved: ${m.product.sku} ${qty(m.quantity)} ${m.product.unit}`); onSaved(m); });
 
   const unit = product?.unit ?? '';
-  const delta = type === 'ADJUSTMENT' && warehouseId && quantity && !Number.isNaN(Number(quantity)) && at(warehouseId) !== null ? Number(quantity) - Number(at(warehouseId)) : null;
 
   return (
-    <Modal title="Record stock movement" onClose={onClose}>
+    <Modal title="Record stock" onClose={onClose} wide>
       <form onSubmit={submit}>
-        <div className="segmented" role="radiogroup" aria-label="Movement type">
+        <p className="muted" style={{ margin: '0 0 14px' }}>Every change to stock is written down here, with who did it and when.</p>
+        <fieldset className="type-cards" role="radiogroup" aria-label="What happened?">
+          <legend>What happened?</legend>
           {MOVEMENT_TYPES.map((t) => {
             const locked = t === 'ADJUSTMENT' && !can.adjustStock;
             return (
-              <button key={t} type="button" role="radio" aria-checked={type === t} className={type === t ? 'on' : ''} disabled={locked}
-                title={locked ? 'Only admins and managers can adjust stock' : undefined} onClick={() => setType(t)}>
-                {locked && '🔒 '}{MOVEMENT_LABEL[t]}
+              <button key={t} type="button" role="radio" aria-checked={type === t} className={type === t ? 'type-card on' : 'type-card'} disabled={locked}
+                title={locked ? 'Only admins and managers can count stock' : `${MOVEMENT_TERM[t]} in accounting terms`} onClick={() => setType(t)}>
+                <MovementIcon type={t} small />
+                <strong>{MOVEMENT_ACTION[t]}</strong>
+                <span className="muted">{locked ? 'Managers and admins only' : MOVEMENT_HINT[t]}</span>
               </button>
             );
           })}
-        </div>
-        <p className="muted small">{HELP[type]}</p>
+        </fieldset>
         <ErrorNote error={catError} />
 
-        <Field label="Product *" error={fe.productId}>
+        <Field label="Item *" error={fe.productId}>
           <select value={productId} onChange={(e) => setProductId(e.target.value)} required>
-            <option value="">Select product…</option>
+            <option value="">Select an item…</option>
             {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
           </select>
         </Field>
@@ -194,30 +194,68 @@ export function MovementForm({ initial, onClose, onSaved }: {
           ) : (
             <Field label={type === 'ADJUSTMENT' ? `Counted quantity *${unit ? ` (${unit})` : ''}` : `Quantity *${unit ? ` (${unit})` : ''}`}
               error={fe.quantity ?? fe.countedQuantity}
-              hint={delta !== null ? (delta === 0 ? 'Matches stock on hand: nothing to adjust' : `Records ${delta > 0 ? '+' : '−'}${qty(Math.abs(delta))} ${unit}`) : 'Up to 3 decimals'}>
+              hint={type === 'ADJUSTMENT' ? 'What you counted on the shelf' : 'Up to 3 decimals, e.g. 12.5'}>
               <input inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} required />
             </Field>
           )}
         </div>
         {type === 'TRANSFER' && (
-          <Field label={`Quantity *${unit ? ` (${unit})` : ''}`} error={fe.quantity} hint="Up to 3 decimals">
+          <Field label={`Quantity *${unit ? ` (${unit})` : ''}`} error={fe.quantity} hint="Up to 3 decimals, e.g. 12.5">
             <input inputMode="decimal" value={quantity} onChange={(e) => setQuantity(e.target.value)} required />
           </Field>
         )}
         <div className="grid-2">
-          <Field label="Reference" hint="PO, job or document number" error={fe.reference}><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} /></Field>
-          <Field label={type === 'ADJUSTMENT' ? 'Reason *' : 'Note'} error={fe.note}>
+          <Field label="Reference (optional)" hint="PO, invoice, challan or job number" error={fe.reference}><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} /></Field>
+          <Field label={type === 'ADJUSTMENT' ? 'Reason *' : 'Note (optional)'} hint={type === 'ADJUSTMENT' ? 'e.g. "2 damaged"' : undefined} error={fe.note}>
             <input value={note} onChange={(e) => setNote(e.target.value)} required={type === 'ADJUSTMENT'} maxLength={1000} />
           </Field>
         </div>
+        <AfterSave type={type} unit={unit} quantity={quantity}
+          from={warehouseId ? { name: warehouses.find((w) => w.id === warehouseId)?.name ?? '', onHand: at(warehouseId) } : null}
+          to={type === 'TRANSFER' && toWarehouseId ? { name: warehouses.find((w) => w.id === toWarehouseId)?.name ?? '', onHand: at(toWarehouseId) } : null} />
         <ErrorNote error={general} />
         <div className="form-actions">
-          {product && <Link className="link small" to={`/products/${product.id}`} onClick={onClose}>View product</Link>}
+          {product && <Link className="link small" to={`/products/${product.id}`} onClick={onClose}>View item</Link>}
           <span className="spacer" />
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Recording…' : `Record ${MOVEMENT_LABEL[type].toLowerCase()}`}</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : MOVEMENT_SAVE[type]}</button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** What the stock will be once this entry is saved, worked out before posting. */
+function AfterSave({ type, unit, quantity, from, to }: {
+  type: MovementType; unit: string; quantity: string;
+  from: { name: string; onHand: string | null } | null; to: { name: string; onHand: string | null } | null;
+}) {
+  const n = Number(quantity);
+  if (!from || !quantity || Number.isNaN(n) || n < 0 || from.onHand === null || (to && to.onHand === null)) return null;
+  const before = Number(from.onHand);
+  const u = unit ? ` ${unit}` : '';
+  const line = (where: string, b: number, a: number, cls: string) => (
+    <div><span className="where">{where}</span>{qty(b)} → <strong className={cls}>{qty(a)}{u}</strong></div>
+  );
+  const short = (type === 'ISSUE' || type === 'TRANSFER') && n > before;
+  let cols: React.ReactNode, note: string;
+  if (type === 'RECEIPT') { cols = line(from.name, before, before + n, 'text-good'); note = `Adds ${qty(n)}${u}.`; }
+  else if (type === 'ISSUE') { cols = line(from.name, before, before - n, 'text-warn'); note = short ? `Only ${qty(before)}${u} available: this will be refused.` : `Takes out ${qty(n)}${u}.`; }
+  else if (type === 'TRANSFER') {
+    if (!to) return null;
+    const tb = Number(to.onHand);
+    cols = <>{line(from.name, before, before - n, 'text-warn')}{line(to.name, tb, tb + n, 'text-good')}</>;
+    note = short ? `Only ${qty(before)}${u} available in ${from.name}: this will be refused.` : 'Your total stays the same: the goods only change place.';
+  } else {
+    const d = n - before;
+    cols = line(from.name, before, n, 'text-count');
+    note = d === 0 ? 'Matches what the system has: nothing to change.' : `Records ${d > 0 ? '+' : '−'}${qty(Math.abs(d))}${u} so the system matches your count.`;
+  }
+  return (
+    <div className={short ? 'after-save bad' : 'after-save'} aria-live="polite">
+      <h4>After you save</h4>
+      {!short && <div className="cols">{cols}</div>}
+      <p>{note}</p>
+    </div>
   );
 }

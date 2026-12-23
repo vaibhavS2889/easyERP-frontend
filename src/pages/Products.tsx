@@ -27,12 +27,12 @@ export default function Products() {
 
   return (
     <>
-      <PageHeader title="Products" sub="The item master. Stock only changes through movements.">
-        {can.manageInventory ? <button className="btn primary" onClick={() => setParams({ new: '1' })}>+ New product</button> : <Locked what="Managers and admins add products" />}
+      <PageHeader title="Items" sub="Everything you buy, sell or keep, with its code (SKU), unit and prices. Stock levels change only by recording goods in, out, moves and counts.">
+        {can.manageInventory ? <button className="btn primary" onClick={() => setParams({ new: '1' })}>+ New item</button> : <Locked what="Managers and admins add items" />}
       </PageHeader>
       <ApiTable
         page={list.data} loading={list.loading} error={list.error} rowKey={(p) => p.id} onPage={setPage}
-        onRow={(p) => nav(`/products/${p.id}`)} empty="No products match."
+        onRow={(p) => nav(`/products/${p.id}`)} empty={search ? 'No items match.' : <span className="empty-cta"><strong>No items yet</strong>Add the things you buy and sell to start tracking their stock.</span>}
         tools={<>
           <input className="search" placeholder="Search SKU or name…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} aria-label="Search products" />
           <select value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }} aria-label="Category">
@@ -79,7 +79,7 @@ export function ProductForm({ product, onClose, onSaved }: { product?: Product; 
   }, (p) => { notify(product ? `Saved ${p.sku}` : `Created ${p.sku}`); onSaved(p); });
 
   return (
-    <Modal title={product ? `Edit ${product.sku}` : 'New product'} onClose={onClose}>
+    <Modal title={product ? `Edit ${product.sku}` : 'New item'} onClose={onClose}>
       <form onSubmit={submit}>
         <div className="grid-2">
           <Field label="SKU *" hint="Letters, digits, . _ -; stored in upper case" error={fe.sku}><input value={f.sku} onChange={set('sku')} required autoFocus /></Field>
@@ -96,7 +96,7 @@ export function ProductForm({ product, onClose, onSaved }: { product?: Product; 
         <ErrorNote error={general} />
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : product ? 'Save changes' : 'Create product'}</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : product ? 'Save changes' : 'Create item'}</button>
         </div>
       </form>
     </Modal>
@@ -114,7 +114,7 @@ export function ProductDetail() {
   const reload = () => { prod.reload(); moves.reload(); };
 
   const p = prod.data;
-  if (!p) return <>{prod.loading ? <div className="card muted">Loading…</div> : <ErrorNote error={prod.error} />}<Link className="link" to="/products">← All products</Link></>;
+  if (!p) return <>{prod.loading ? <div className="card muted">Loading…</div> : <ErrorNote error={prod.error} />}<Link className="link" to="/products">← All items</Link></>;
 
   const total = Number(p.totalQuantity);
   const low = Number(p.reorderLevel) > 0 && total <= Number(p.reorderLevel);
@@ -128,9 +128,9 @@ export function ProductDetail() {
 
   return (
     <>
-      <Link className="link small" to="/products">← All products</Link>
+      <Link className="link small" to="/products">← All items</Link>
       <PageHeader title={p.name} sub={<><span className="mono">{p.sku}</span> · {p.category ?? 'No category'} · per {p.unit} · <ActiveBadge active={p.isActive} /></>}>
-        {p.isActive && <button className="btn primary" onClick={() => setMoving(true)}>Record movement</button>}
+        {p.isActive && <button className="btn primary" onClick={() => setMoving(true)}>Record stock</button>}
         {can.manageInventory && <button className="btn" onClick={() => setEditing(true)}>Edit</button>}
         {can.manageInventory && <button className={p.isActive ? 'btn danger' : 'btn'} onClick={toggle}>{p.isActive ? 'Deactivate' : 'Reactivate'}</button>}
       </PageHeader>
@@ -143,8 +143,8 @@ export function ProductDetail() {
       </div>
 
       <div className="grid-2-1">
-        <Card title="Movement history" action={<Link className="link small" to={`/movements?productId=${p.id}`}>Open in ledger</Link>}>
-          <ApiTable page={moves.data} loading={moves.loading} error={moves.error} rowKey={(m) => m.id} onPage={setPage} empty="No movements yet."
+        <Card title="History" action={<Link className="link small" to={`/movements?productId=${p.id}`}>Open in Stock in &amp; out</Link>}>
+          <ApiTable page={moves.data} loading={moves.loading} error={moves.error} rowKey={(m) => m.id} onPage={setPage} empty="Nothing recorded for this item yet."
             columns={[
               { key: 'when', label: 'When', render: (m) => fmtDateTime(m.createdAt) },
               { key: 'type', label: 'Type', render: (m) => <MovementBadge type={m.type} /> },

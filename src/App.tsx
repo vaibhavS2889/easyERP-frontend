@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { HashRouter, Link, NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { backendLabel } from './api/client';
 import { Card } from './components/ui';
 import { SessionProvider, useSession } from './session';
@@ -16,16 +16,32 @@ import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
 
 type Need = 'company' | 'owner' | 'inventory' | 'viewUsers' | 'manageCompany';
-const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
-  { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
-  { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
-  { path: '/stock', label: 'Stock', icon: '▦', group: 'Inventory', need: 'inventory' },
-  { path: '/movements', label: 'Movements', icon: '⇄', group: 'Inventory', need: 'inventory' },
-  { path: '/products', label: 'Products', icon: '☰', group: 'Inventory', need: 'inventory' },
-  { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory', need: 'inventory' },
-  { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
-  { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
-  { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
+// Line icons (24×24 stroke paths), drawn in the nav's text colour.
+const ICONS = {
+  home: 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+  stock: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
+  moves: 'M4 8h14l-4-4M20 16H6l4 4',
+  items: 'M4 6h16M4 12h16M4 18h10',
+  warehouse: 'M3 21V9l9-6 9 6v12M9 21v-6h6v6',
+  users: 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 3.5a4 4 0 0 1 0 7.5M22 21c0-3-1.5-5-4-5.6',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z',
+  profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6',
+  companies: 'M3 21h18M5 21V5l7-3v19M19 21V9l-7-3M9 9h.01M9 13h.01M9 17h.01M15 13h.01M15 17h.01',
+};
+const Icon = ({ d }: { d: string }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+);
+
+const NAV: { path: string; label: string; icon: keyof typeof ICONS; group: string; need?: Need }[] = [
+  { path: '/companies', label: 'Companies', icon: 'companies', group: 'Platform', need: 'owner' },
+  { path: '/', label: 'Home', icon: 'home', group: '', need: 'company' },
+  { path: '/stock', label: 'Stock on hand', icon: 'stock', group: 'Inventory', need: 'inventory' },
+  { path: '/movements', label: 'Stock in & out', icon: 'moves', group: 'Inventory', need: 'inventory' },
+  { path: '/products', label: 'Items', icon: 'items', group: 'Inventory', need: 'inventory' },
+  { path: '/warehouses', label: 'Warehouses', icon: 'warehouse', group: 'Inventory', need: 'inventory' },
+  { path: '/users', label: 'Users', icon: 'users', group: 'Team & settings', need: 'viewUsers' },
+  { path: '/company', label: 'Company settings', icon: 'settings', group: 'Team & settings', need: 'manageCompany' },
+  { path: '/profile', label: 'My profile', icon: 'profile', group: 'Team & settings' },
 ];
 
 function Shell() {
@@ -47,28 +63,27 @@ function Shell() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand"><span className="logo">e</span>easyERP</div>
+        <div className="brand"><span className="logo">e</span><span>easyERP<small>{company?.name ?? 'Platform owner'}</small></span></div>
         <nav>
           {groups.map((g) => (
             <div key={g} className="nav-group">
-              <div className="nav-group-label">{g}</div>
+              {g && <div className="nav-group-label">{g}</div>}
               {nav.filter((n) => n.group === g).map((n) => (
                 <NavLink key={n.path} to={n.path} end={n.path === '/'} className={({ isActive }) => (isActive ? 'nav-item active' : 'nav-item')}>
-                  <span className="nav-icon" aria-hidden>{n.icon}</span>{n.label}
+                  <span className="nav-icon" aria-hidden><Icon d={ICONS[n.icon]} /></span>{n.label}
                 </NavLink>
               ))}
             </div>
           ))}
-          {!can.platformOwner && <div className="nav-group">
-            <div className="nav-group-label">Planned · not in API yet</div>
-            {PLANNED.map((p) => (
-              <NavLink key={p.key} to={`/planned/${p.key}`} className={({ isActive }) => (isActive ? 'nav-item planned active' : 'nav-item planned')}>
-                <span className="nav-icon" aria-hidden>{p.icon}</span>{p.label}
-              </NavLink>
-            ))}
-          </div>}
         </nav>
-        <div className="sidebar-foot muted small">easyERP-backend API v1</div>
+        {!can.platformOwner && (
+          <div className="sidebar-foot">
+            <div className="coming-soon">
+              <strong>Coming soon</strong>
+              {PLANNED.slice(0, 4).map((p, i) => <span key={p.key}>{i ? ', ' : ''}<Link to={`/planned/${p.key}`}>{p.label}</Link></span>)} and more.
+            </div>
+          </div>
+        )}
       </aside>
       <div className="main">
         <header className="topbar">
