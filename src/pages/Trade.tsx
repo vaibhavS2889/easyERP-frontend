@@ -10,6 +10,7 @@ import {
 } from '../api/types';
 import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tabs, useSubmit, type Tone } from '../components/ui';
 import { dayOf, fmtDate, fmtDateTime, money, qty } from '../lib/format';
+import { countryOptions, dialCode, splitMobile, type CountryCode } from '../lib/phone';
 import { useDebounced, useLoad, useSession } from '../session';
 import { ProductLink, useCatalog } from './shared';
 
@@ -622,10 +623,15 @@ function PartyList({ kind }: { kind: TradeKind }) {
 function PartyForm({ kind, party, onClose, onSaved }: { kind: TradeKind; party?: Party; onClose: () => void; onSaved: () => void }) {
   const w = WORDS[kind];
   const { api, notify } = useSession();
-  const [f, setF] = useState({ name: party?.name ?? '', state: party?.state ?? 'Maharashtra', gstin: party?.gstin ?? '', phone: party?.phone ?? '', email: party?.email ?? '', address: party?.address ?? '' });
+  const start = splitMobile(party?.phone);
+  const [country, setCountry] = useState<CountryCode>(start.country);
+  const countries = useMemo(countryOptions, []);
+  const [f, setF] = useState({ name: party?.name ?? '', state: party?.state ?? 'Maharashtra', gstin: party?.gstin ?? '', phone: start.national, email: party?.email ?? '', address: party?.address ?? '' });
+  // A number typed with its own + code keeps it; otherwise the chosen country's code goes in front.
+  const phone = f.phone.trim() ? (f.phone.trim().startsWith('+') ? f.phone.trim() : `${dialCode(country)} ${f.phone.trim()}`) : null;
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const { busy, submit, fieldErrors: fe, general } = useSubmit(() => {
-    const body = { name: f.name.trim(), state: f.state, gstin: f.gstin.trim() || null, phone: f.phone.trim() || null, email: f.email.trim() || null, address: f.address.trim() || null };
+    const body = { name: f.name.trim(), state: f.state, gstin: f.gstin.trim() || null, phone, email: f.email.trim() || null, address: f.address.trim() || null };
     return party ? api.updateParty(kind, party.id, body) : api.createParty(kind, body);
   }, (p) => { notify(party ? `Saved ${p.name}` : `Added ${p.name}`); onSaved(); });
   return (
@@ -637,7 +643,14 @@ function PartyForm({ kind, party, onClose, onSaved }: { kind: TradeKind; party?:
             <select value={f.state} onChange={set('state')}>{INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}</select>
           </Field>
           <Field label="GSTIN" hint="Leave empty if unregistered" error={fe.gstin}><input value={f.gstin} onChange={set('gstin')} maxLength={15} /></Field>
-          <Field label="Phone" error={fe.phone}><input value={f.phone} onChange={set('phone')} /></Field>
+          <Field label={kind === 'SALE' ? 'Mobile number *' : 'Mobile number'} hint={kind === 'SALE' ? 'With the country, for SMS updates when goods are delivered' : 'Optional. With the country, e.g. India +91'} error={fe.phone}>
+            <span className="row gap">
+              <select value={country} onChange={(e) => setCountry(e.target.value as CountryCode)} aria-label="Country code" style={{ width: 120, minWidth: 0 }}>
+                {countries.map((c) => <option key={c.code} value={c.code}>{c.code === country ? `${c.code} ${dialCode(c.code)}` : c.label}</option>)}
+              </select>
+              <input type="tel" inputMode="tel" autoComplete="tel-national" value={f.phone} onChange={set('phone')} required={kind === 'SALE'} maxLength={20} style={{ flex: 1 }} aria-label="Mobile number" />
+            </span>
+          </Field>
           <Field label="Email" error={fe.email}><input type="email" value={f.email} onChange={set('email')} /></Field>
         </div>
         <Field label="Address" error={fe.address}><textarea rows={2} value={f.address} onChange={set('address')} /></Field>

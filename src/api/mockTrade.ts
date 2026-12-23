@@ -13,6 +13,7 @@ import type { Request, Response } from './client';
 import {
   GST_RATES, INDIAN_STATES, type Order, type OrderStatus, type Party, type PartyKind, type Role, type TradeKind, type TradeSettings,
 } from './types';
+import { MOBILE_HINT, normalizeMobile } from '../lib/phone';
 import { HttpError, V, badRequest, conflict, contains, forbidden, fromMilli, move, norm, notFound, nowIso, paginate, toMilli, uuid, type Db } from './mock';
 
 interface DbParty extends Party { companyId: string }
@@ -80,12 +81,12 @@ function seedDemo(db: WithTrade, t: TradeDb, cid: string) {
     t.parties.push(p);
     return p;
   };
-  const steel = party('VENDOR', 'Shree Fasteners Pvt Ltd', 'Maharashtra', '27AABCS1234F1Z5', '+91 20 5550 1234', 'sales@shreefasteners.example', 'Bhosari MIDC, Pune');
-  const volt = party('VENDOR', 'Volt Electricals', 'Gujarat', '24AAFCV5678K1Z2', '+91 79 5550 4455', 'orders@volt.example', 'Naroda GIDC, Ahmedabad');
-  party('VENDOR', 'SafeWear Supplies', 'Tamil Nadu', null, '+91 44 5550 7788', 'hello@safewear.example', 'Guindy, Chennai');
-  const build = party('CUSTOMER', 'Kumar Builders', 'Maharashtra', '27AAKCK9012L1Z8', '+91 22 5550 3344', 'purchase@kumarbuilders.example', 'Andheri East, Mumbai');
-  const homes = party('CUSTOMER', 'Green Homes LLP', 'Karnataka', '29AAJFG3456M1Z1', '+91 80 5550 6677', 'accounts@greenhomes.example', 'Whitefield, Bengaluru');
-  party('CUSTOMER', 'Walk-in customer', 'Maharashtra', null, '', '', '');
+  const steel = party('VENDOR', 'Shree Fasteners Pvt Ltd', 'Maharashtra', '27AABCS1234F1Z5', '+91 98220 41234', 'sales@shreefasteners.example', 'Bhosari MIDC, Pune');
+  const volt = party('VENDOR', 'Volt Electricals', 'Gujarat', '24AAFCV5678K1Z2', '+91 97240 54455', 'orders@volt.example', 'Naroda GIDC, Ahmedabad');
+  party('VENDOR', 'SafeWear Supplies', 'Tamil Nadu', null, '+91 94440 27788', 'hello@safewear.example', 'Guindy, Chennai');
+  const build = party('CUSTOMER', 'Kumar Builders', 'Maharashtra', '27AAKCK9012L1Z8', '+91 98200 33440', 'purchase@kumarbuilders.example', 'Andheri East, Mumbai');
+  const homes = party('CUSTOMER', 'Green Homes LLP', 'Karnataka', '29AAJFG3456M1Z1', '+91 99860 66770', 'accounts@greenhomes.example', 'Whitefield, Bengaluru');
+  party('CUSTOMER', 'Walk-in customer', 'Maharashtra', null, '+91 90000 00000', '', '');
 
   const admin = db.users.find((u) => u.companyId === cid && u.role === 'ADMIN')!;
   const manager = db.users.find((u) => u.companyId === cid && u.role === 'MANAGER') ?? admin;
@@ -177,11 +178,19 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
       address: v.str('address', { max: 500, optional: true, nullable: true }),
       isActive: v.bool('isActive'),
     });
+    /** Customers need a mobile number (SMS on deliveries); a vendor's is optional, but must be valid when given. */
+    const checkPhone = (v: V, f: { phone?: string | null }, partial: boolean) => {
+      if (f.phone === undefined && partial) return;
+      if (!f.phone) { if (partyKind === 'CUSTOMER') (v.errors.phone ??= []).push('A mobile number is required for customers'); else f.phone = null; return; }
+      const m = normalizeMobile(f.phone);
+      if (!m) (v.errors.phone ??= []).push(MOBILE_HINT); else f.phone = m;
+    };
     const blankToNull = <T extends Record<string, unknown>>(o: T) => Object.fromEntries(Object.entries(o).filter(([, x]) => x !== undefined).map(([k, x]) => [k, x === '' ? null : x]));
     if (method === 'POST' && seg.length === 2) {
       needStaff(`add ${partyWord.toLowerCase()}s`);
       const v = new V(body);
       const f = fields(v, false);
+      checkPhone(v, f, false);
       v.done();
       if (mine.some((p) => p.name.toLowerCase() === f.name!.toLowerCase())) throw conflict(`A ${partyWord.toLowerCase()} with this name already exists`);
       const at = nowIso();
@@ -194,6 +203,7 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
       const id = idOf(seg[2]);
       const v = new V(body);
       const f = fields(v, true);
+      checkPhone(v, f, true);
       v.done();
       const p = mine.find((x) => x.id === id);
       if (!p) throw notFound(`${partyWord} not found`);

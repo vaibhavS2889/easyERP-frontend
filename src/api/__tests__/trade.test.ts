@@ -42,6 +42,28 @@ describe('purchase and sales (demo)', () => {
     expect((await admin.me()).company?.enabledModules).toEqual(['inventory', 'purchase', 'sales']);
   });
 
+  it('checks mobile numbers: required for customers, valid when given', async () => {
+    const base = { state: 'Maharashtra' as const };
+    const none = await failure(admin.createParty('SALE', { ...base, name: 'No phone' }));
+    expect(none.fieldErrors.phone).toEqual(['A mobile number is required for customers']);
+    const empty = await failure(admin.createParty('SALE', { ...base, name: 'Empty phone', phone: '' }));
+    expect(empty.fieldErrors.phone).toEqual(['A mobile number is required for customers']);
+    const MSG = ['Enter a valid mobile number for the chosen country, e.g. +91 98765 43210'];
+    // Too short, an Indian landline, a non-mobile start, a UK number without its mobile prefix, junk.
+    for (const bad of ['12345', '+91 22 2345 6789', '5876543210', '+44 20 7946 0958', 'call me']) {
+      expect((await failure(admin.createParty('SALE', { ...base, name: `Bad ${bad}`, phone: bad }))).fieldErrors.phone).toEqual(MSG);
+    }
+    const ok: [string, string][] = [
+      ['9876543210', '+91 98765 43210'], ['+91-98765-43210', '+91 98765 43210'], ['09876543210', '+91 98765 43210'],
+      ['+44 7911 123456', '+44 7911 123456'], ['+1 (415) 555-2671', '+1 415 555 2671'], ['+971 50 123 4567', '+971 50 123 4567'],
+    ];
+    for (const [i, [raw, stored]] of ok.entries()) {
+      expect((await admin.createParty('SALE', { ...base, name: `Good ${i}`, phone: raw })).phone).toBe(stored);
+    }
+    expect((await admin.createParty('PURCHASE', { ...base, name: 'Vendor without phone' })).phone).toBeNull();
+    expect((await failure(admin.createParty('PURCHASE', { ...base, name: 'Vendor bad phone', phone: '12' }))).status).toBe(400);
+  });
+
   it('lets the platform owner switch purchase and sales on per company, only with inventory', async () => {
     const owner = await signIn('owner@easyerp.local', 'Owner1234!');
     const admin = { email: `a${Date.now()}@x.io`, password: 'Abcdefg1', firstName: 'A', lastName: 'B' };
