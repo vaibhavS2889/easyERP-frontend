@@ -35,7 +35,7 @@ npm run build   # production build in dist/
 - **Demo data (default).** With no API configured, the app uses a built-in demo server that implements the same routes, validation, roles, error codes and seed data as easyERP-backend, and keeps its data in the browser. Use it to click through without running anything.
 - **Live API.** Set `VITE_API_URL` at build time (see `.env.example`), or on the sign-in screen choose **Server → Change**, enter the backend's base URL, and **Test connection**. The backend's `CORS_ORIGIN` must allow the frontend's origin. The hosted site uses the backend on Railway, `https://easyerp-backend-production.up.railway.app`; **Server → Use demo data** switches a browser back to the demo.
 
-To run against a local backend: in easyERP-backend run `docker compose up -d db`, `npm run db:migrate`, `npm run db:seed` and `npm run dev`, then point the frontend at `http://localhost:4000`. The seed's test accounts are listed on the sign-in screen. The demo also offers the platform owner (`owner@easyerp.local` / `Owner1234!`); a real backend's owner password comes from its `SEED_OWNER_PASSWORD`, so it isn't shown for live servers.
+To run against a local backend: in easyERP-backend run `docker compose up -d db`, `npm run db:migrate`, `npm run db:seed` and `npm run dev`, then point the frontend at `http://localhost:4000`. The sign-in screen lists ready-made accounts only for the in-browser demo. A real backend's passwords are private: get them from whoever runs that server.
 
 ### Contract tests
 

@@ -37,16 +37,16 @@ export default function Login() {
           <button className="btn primary block" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
 
-        <div className="demo-accounts">
-          <div className="field-label">Test accounts from the backend seed (when SEED_DEMO=true): click to fill</div>
-          {/* The live platform owner has a private password, so only the demo offers that account. */}
-          {[...(backend.mode === 'demo' ? [OWNER_ACCOUNT] : []), ...DEMO_ACCOUNTS].map((a) => (
+        {/* Only the in-browser demo has these accounts with these passwords; a live server's are private. */}
+        {backend.mode === 'demo' && <div className="demo-accounts">
+          <div className="field-label">Demo accounts: click to fill</div>
+          {[OWNER_ACCOUNT, ...DEMO_ACCOUNTS].map((a) => (
             <button key={a.email} type="button" className="demo-account" onClick={() => { setEmail(a.email); setPassword(a.password); }}>
               <strong>{a.role}</strong> <span className="mono">{a.email}</span>
               <span className="muted small">{a.note}</span>
             </button>
           ))}
-        </div>
+        </div>}
 
         <div className="server-box">
           <div className="row between">
