@@ -297,3 +297,22 @@ td .badge + .badge { margin-left: 4px; }
   .app { display: block; }
   .card, .table-wrap, .stat { box-shadow: none; break-inside: avoid; }
 }
+
+/* Purchase and sales */
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.next-step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; }
+.history { list-style: none; margin: 0 0 8px; padding: 0; }
+.history li { padding: 8px 0; border-bottom: 1px solid #f0f2f5; }
+.lines-foot .taxbox { margin-left: auto; }
+.invoice { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; max-width: 980px; }
+.invoice h1 { font-size: 22px; }
+.invoice h2 { font-size: 18px; text-transform: none; }
+.invoice .right { text-align: right; }
+.invoice table { width: 100%; }
+.invoice-foot { align-items: flex-start; gap: 24px; }
+@media print {
+  .sidebar, .topbar, .no-print, .toasts { display: none !important; }
+  .app { display: block; }
+  .content { padding: 0; }
+  .invoice { border: none; padding: 0; max-width: none; }
+}

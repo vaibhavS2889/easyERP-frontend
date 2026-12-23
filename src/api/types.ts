@@ -211,3 +211,113 @@ export interface ApiErrorBody {
   message: string;
   details?: unknown;
 }
+
+// ─── Purchase and sales (served by the in-browser demo only, until the backend adds them) ───
+
+export type TradeKind = 'PURCHASE' | 'SALE';
+export type PartyKind = 'VENDOR' | 'CUSTOMER';
+
+/** A vendor (purchase) or customer (sales). `state` decides CGST+SGST or IGST. */
+export interface Party {
+  id: string;
+  kind: PartyKind;
+  name: string;
+  gstin: string | null;
+  state: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface PartyInput {
+  name: string;
+  gstin?: string | null;
+  state: string;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  isActive?: boolean;
+}
+export type PartyRef = Pick<Party, 'id' | 'name' | 'state' | 'gstin'>;
+
+/**
+ * Purchase: DRAFT → (submit) APPROVED, or PENDING_APPROVAL over the approval limit → APPROVED | REJECTED
+ *   → PARTIALLY_RECEIVED → RECEIVED. Sales: QUOTE → (confirm) CONFIRMED → PARTIALLY_DELIVERED → DELIVERED.
+ * Billing or invoicing closes the goods side (CLOSED). Either can be CANCELLED before any goods move.
+ */
+export type OrderStatus =
+  | 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'PARTIALLY_RECEIVED' | 'RECEIVED'
+  | 'QUOTE' | 'CONFIRMED' | 'PARTIALLY_DELIVERED' | 'DELIVERED'
+  | 'CLOSED' | 'CANCELLED';
+export const GST_RATES = ['0', '5', '12', '18', '28'] as const;
+
+export interface OrderLine {
+  id: string;
+  product: ProductRef;
+  quantity: string;
+  unitPrice: string;
+  taxRate: string;
+  /** Received (purchase) or delivered (sales) so far. */
+  done: string;
+  amount: string;
+  tax: string;
+}
+
+/** The vendor's bill (purchase) or our tax invoice (sales). It covers the goods received or delivered. */
+export interface OrderDocument {
+  number: string;
+  date: string;
+  subtotal: string;
+  tax: string;
+  total: string;
+}
+
+export interface Payment { id: string; amount: string; date: string; reference: string | null; createdAt: string }
+
+export interface OrderEvent { at: string; by: string; action: string; note: string | null }
+
+export interface Order {
+  id: string;
+  kind: TradeKind;
+  number: string;
+  status: OrderStatus;
+  party: PartyRef;
+  warehouse: WarehouseRef;
+  orderDate: string;
+  notes: string | null;
+  lines: OrderLine[];
+  subtotal: string;
+  tax: string;
+  total: string;
+  /** INTRA: CGST + SGST (same state as the company); INTER: IGST. */
+  taxSplit: 'INTRA' | 'INTER';
+  needsApproval: boolean;
+  document: OrderDocument | null;
+  payments: Payment[];
+  paid: string;
+  /** Null until billed or invoiced. */
+  paymentStatus: 'UNPAID' | 'PARTLY_PAID' | 'PAID' | null;
+  history: OrderEvent[];
+  createdBy: { id: string; firstName: string; lastName: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrderLineInput { productId: string; quantity: string; unitPrice: string; taxRate: string }
+export interface OrderInput { partyId: string; warehouseId: string; orderDate: string; notes?: string | null; lines: OrderLineInput[] }
+
+export interface TradeSettings {
+  /** Purchase orders above this total (with tax) need a manager's or admin's approval. */
+  approvalLimit: string;
+  /** The company's GST state: same-state parties pay CGST + SGST, others IGST. */
+  gstState: string;
+}
+
+export const INDIAN_STATES = [
+  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh',
+  'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',
+  'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh',
+  'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Lakshadweep',
+] as const;

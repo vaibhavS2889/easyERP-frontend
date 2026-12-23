@@ -72,3 +72,14 @@ Changes go: feature branch → its Vercel preview (runs on the built-in demo dat
 ## Deploying
 
 Vercel builds this repository with `npm run build` and serves `dist/` (see `vercel.json`). `VITE_API_URL` in the Vercel project's environment variables connects the deployed site to the backend on Railway; the site's URL must be in the backend's `CORS_ORIGIN` (preview deployments' URLs are not, so previews can't sign in to the live API; use demo data there).
+
+## Purchase and sales (prototype)
+
+Purchase and Sales work end to end on the in-browser demo data only; easyERP-backend doesn't serve them yet, so on a live server they stay under "Planned". The demo server's routes in `src/api/mockTrade.ts` are a proposal for the backend, in the same style as the inventory API:
+
+- `GET/POST /purchase/vendors`, `PATCH /purchase/vendors/:id`, and the same under `/sales/customers`
+- `GET/POST /purchase/orders`, `GET/PATCH /purchase/orders/:id`, then `POST /purchase/orders/:id/` + `submit`, `approve`, `reject`, `receive`, `bill`, `payments`, `cancel`
+- `GET/POST /sales/orders`, `GET/PATCH /sales/orders/:id`, then `POST /sales/orders/:id/` + `confirm`, `deliver`, `invoice`, `payments`, `cancel`
+- `GET/PATCH /trade/settings`: the purchase approval limit and the company's GST state
+
+Receiving and delivering post ordinary stock movements (Receipt / Issue) with the order number as the reference. Tests: `src/api/__tests__/trade.test.ts`.

@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiTable, Badge, ErrorNote, PageHeader, Tabs } from '../components/ui';
 import { fmtDateTime, qty } from '../lib/format';
-import { useDebounced, useLoad } from '../session';
+import { useDebounced, useLoad, useSession } from '../session';
 import { ProductLink, useCatalog } from './shared';
 
 export default function Stock() {
   const [params, setParams] = useSearchParams();
+  const { can } = useSession();
   const tab = params.get('tab') === 'low' ? 'low' : 'onhand';
   const low = useLoad((api) => api.lowStock(), []);
 
@@ -29,7 +30,12 @@ export default function Stock() {
               { key: 'q', label: 'On hand, all warehouses', align: 'right', render: (r) => <>{qty(r.totalQuantity)} {r.unit}</> },
               { key: 'r', label: 'Reorder level', align: 'right', render: (r) => <>{qty(r.reorderLevel)} {r.unit}</> },
               { key: 's', label: 'Status', render: (r) => (Number(r.totalQuantity) === 0 ? <Badge tone="bad">Out of stock</Badge> : <Badge tone="warn">Low</Badge>) },
-              { key: 'a', label: '', render: (r) => <Link className="btn sm" to={`/movements?new=RECEIPT&productId=${r.id}`}>Receive</Link> },
+              { key: 'a', label: '', render: (r) => (
+                <div className="row gap">
+                  {can.trade && <Link className="btn sm primary" to={`/purchase?new=1&productId=${r.id}`}>Order more</Link>}
+                  <Link className="btn sm" to={`/movements?new=RECEIPT&productId=${r.id}`}>Receive</Link>
+                </div>
+              ) },
             ]}
           />
         </>

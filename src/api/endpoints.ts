@@ -1,7 +1,7 @@
 import type { ApiClient } from './client';
 import type {
   Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
-  Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput,
+  Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings,
 } from './types';
 
 type Paging = { page?: number; pageSize?: number };
@@ -52,7 +52,25 @@ export const endpoints = (c: ApiClient) => ({
     c.get<Page<Movement>>('/inventory/movements', q),
   movement: (id: string) => c.get<Movement>(`/inventory/movements/${id}`),
   createMovement: (b: NewMovement) => c.post<Movement>('/inventory/movements', b),
+
+  // Purchase and sales (in-browser demo only for now)
+  tradeSettings: () => c.get<TradeSettings>('/trade/settings'),
+  updateTradeSettings: (b: Partial<TradeSettings>) => c.patch<TradeSettings>('/trade/settings', b),
+  parties: (k: TradeKind, q: Paging & { search?: string; isActive?: boolean } = {}) =>
+    c.get<Page<Party>>(partyPath(k), { ...q, isActive: bool(q.isActive) }),
+  createParty: (k: TradeKind, b: PartyInput) => c.post<Party>(partyPath(k), b),
+  updateParty: (k: TradeKind, id: string, b: Partial<PartyInput>) => c.patch<Party>(`${partyPath(k)}/${id}`, b),
+  orders: (k: TradeKind, q: Paging & { status?: OrderStatus; partyId?: string; productId?: string; search?: string } = {}) =>
+    c.get<Page<Order>>(orderPath(k), q),
+  order: (k: TradeKind, id: string) => c.get<Order>(`${orderPath(k)}/${id}`),
+  createOrder: (k: TradeKind, b: OrderInput) => c.post<Order>(orderPath(k), b),
+  updateOrder: (k: TradeKind, id: string, b: Partial<OrderInput>) => c.patch<Order>(`${orderPath(k)}/${id}`, b),
+  /** submit, approve, reject, confirm, receive, deliver, bill, invoice, payments or cancel. */
+  orderAction: (k: TradeKind, id: string, action: string, b: object = {}) => c.post<Order>(`${orderPath(k)}/${id}/${action}`, b),
 });
+
+const partyPath = (k: TradeKind) => (k === 'PURCHASE' ? '/purchase/vendors' : '/sales/customers');
+const orderPath = (k: TradeKind) => (k === 'PURCHASE' ? '/purchase/orders' : '/sales/orders');
 
 export type Api = ReturnType<typeof endpoints>;
 

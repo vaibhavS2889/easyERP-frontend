@@ -41,8 +41,12 @@ export interface Capabilities {
   manageUsers: boolean;
   /** Change the company's own name and settings. */
   manageCompany: boolean;
+  /** Purchase and sales: only the in-browser demo serves them so far. */
+  trade: boolean;
+  /** Approve POs, record bills and invoices, payments, cancel orders, add vendors and customers. */
+  manageTrade: boolean;
 }
-export const capabilities = (role: Role | undefined, company: Company | null): Capabilities => {
+export const capabilities = (role: Role | undefined, company: Company | null, demo = false): Capabilities => {
   const inventory = !!company?.enabledModules.includes('inventory');
   const companyStaff = role === 'ADMIN' || role === 'MANAGER';
   return {
@@ -53,6 +57,8 @@ export const capabilities = (role: Role | undefined, company: Company | null): C
     viewUsers: role === 'SUPER_ADMIN' || companyStaff,
     manageUsers: role === 'SUPER_ADMIN' || role === 'ADMIN',
     manageCompany: role === 'ADMIN' && !!company,
+    trade: demo && inventory,
+    manageTrade: demo && inventory && companyStaff,
   };
 };
 
@@ -124,7 +130,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     logout: async () => { await client.logout(); signedOut(); window.location.hash = '#/'; },
     endSession: (message) => { client.endSession(); signedOut(); if (message) notify(message); },
     resetDemo: backend.mode === 'demo' ? () => { demo?.reset(); client.endSession(); signedOut(); notify('Demo data reset'); } : null,
-    can: capabilities(user?.role, company),
+    can: capabilities(user?.role, company, backend.mode === 'demo'),
     toasts,
     notify,
     fail,

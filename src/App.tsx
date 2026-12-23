@@ -9,13 +9,14 @@ import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import Movements from './pages/Movements';
 import Planned, { PLANNED } from './pages/Planned';
+import TradeList, { InvoicePrint, OrderDetail } from './pages/Trade';
 import Products, { ProductDetail } from './pages/Products';
 import Profile from './pages/Profile';
 import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
 
-type Need = 'company' | 'owner' | 'inventory' | 'viewUsers' | 'manageCompany';
+type Need = 'company' | 'owner' | 'inventory' | 'trade' | 'viewUsers' | 'manageCompany';
 const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
   { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
   { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
@@ -23,6 +24,8 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
   { path: '/movements', label: 'Movements', icon: '⇄', group: 'Inventory', need: 'inventory' },
   { path: '/products', label: 'Products', icon: '☰', group: 'Inventory', need: 'inventory' },
   { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory', need: 'inventory' },
+  { path: '/purchase', label: 'Purchase', icon: '↙', group: 'Buy & sell', need: 'trade' },
+  { path: '/sales', label: 'Sales', icon: '↗', group: 'Buy & sell', need: 'trade' },
   { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
   { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
   { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
@@ -36,6 +39,7 @@ function Shell() {
     company: !can.platformOwner,
     owner: can.platformOwner,
     inventory: can.module.inventory,
+    trade: can.trade,
     viewUsers: can.viewUsers,
     manageCompany: can.manageCompany,
   };
@@ -43,6 +47,7 @@ function Shell() {
   const groups = [...new Set(nav.map((n) => n.group))];
   const guard = (ok: boolean, el: ReactElement) => (ok ? el : <NoAccess />);
   const inventory = (el: ReactElement) => (can.module.inventory ? el : <ModuleOff />);
+  const trade = (el: ReactElement) => (can.trade ? el : <Navigate to={`/planned/${location.hash.includes('sales') ? 'sales' : 'purchase'}`} replace />);
 
   return (
     <div className="app">
@@ -61,7 +66,7 @@ function Shell() {
           ))}
           {!can.platformOwner && <div className="nav-group">
             <div className="nav-group-label">Planned · not in API yet</div>
-            {PLANNED.map((p) => (
+            {PLANNED.filter((p) => !(can.trade && (p.key === 'sales' || p.key === 'purchase'))).map((p) => (
               <NavLink key={p.key} to={`/planned/${p.key}`} className={({ isActive }) => (isActive ? 'nav-item planned active' : 'nav-item planned')}>
                 <span className="nav-icon" aria-hidden>{p.icon}</span>{p.label}
               </NavLink>
@@ -94,6 +99,11 @@ function Shell() {
             <Route path="/products" element={inventory(<Products />)} />
             <Route path="/products/:id" element={inventory(<ProductDetail />)} />
             <Route path="/warehouses" element={inventory(<Warehouses />)} />
+            <Route path="/purchase" element={trade(<TradeList key="p" kind="PURCHASE" />)} />
+            <Route path="/purchase/:id" element={trade(<OrderDetail key="p" kind="PURCHASE" />)} />
+            <Route path="/sales" element={trade(<TradeList key="s" kind="SALE" />)} />
+            <Route path="/sales/:id" element={trade(<OrderDetail key="s" kind="SALE" />)} />
+            <Route path="/sales/:id/invoice" element={trade(<InvoicePrint />)} />
             <Route path="/users" element={guard(can.viewUsers, <Users />)} />
             <Route path="/company" element={guard(can.manageCompany, <CompanySettingsPage />)} />
             <Route path="/profile" element={<Profile />} />

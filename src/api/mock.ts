@@ -5,6 +5,7 @@
  * Data persists in localStorage. Passwords are kept in plain text: demo only.
  */
 import type { Request, Response, Transport } from './client';
+import { prepareTrade, tradeRoutes } from './mockTrade';
 import {
   DATE_FORMATS, DEFAULT_SETTINGS, type Company, type CompanySettings, type DateFormat, type ModuleName, type Movement,
   type MovementType, type Product, type Role, type User, type Warehouse,
@@ -13,18 +14,18 @@ import {
 // ─── Decimals as integers (thousandths), so stock maths has no float error ───
 
 const SCALE = 1000;
-const toMilli = (s: string) => {
+export const toMilli = (s: string) => {
   const [i, f = ''] = s.split('.');
   return Number(i) * SCALE + Number((f + '000').slice(0, 3));
 };
-const fromMilli = (m: number) => {
+export const fromMilli = (m: number) => {
   const sign = m < 0 ? '-' : '';
   const a = Math.abs(m);
   const f = String(a % SCALE).padStart(3, '0').replace(/0+$/, '');
   return sign + Math.floor(a / SCALE) + (f ? '.' + f : '');
 };
 /** Normalise like Prisma's Decimal#toString: "0.80" → "0.8", "200.000" → "200". */
-const norm = (s: string) => fromMilli(toMilli(s));
+export const norm = (s: string) => fromMilli(toMilli(s));
 
 // ─── Stored data ───
 
@@ -36,7 +37,7 @@ interface DbMovement {
   id: string; companyId: string; type: MovementType; productId: string; fromWarehouseId: string | null; toWarehouseId: string | null;
   quantity: string; reference: string | null; note: string | null; createdById: string; createdAt: string;
 }
-interface Db {
+export interface Db {
   version: number;
   companies: Company[];
   users: DbUser[];
@@ -54,24 +55,24 @@ const MODULE_NAMES: ModuleName[] = ['inventory'];
 const ACCESS_TTL = 15 * 60 * 1000;
 const REFRESH_TTL = 7 * 24 * 60 * 60 * 1000;
 
-const uuid = () => crypto.randomUUID();
-const nowIso = () => new Date().toISOString();
+export const uuid = () => crypto.randomUUID();
+export const nowIso = () => new Date().toISOString();
 
 // ─── Errors, matching src/lib/errors.ts and the validate middleware ───
 
-class HttpError extends Error {
+export class HttpError extends Error {
   /** Keep the request's changes even though it fails (refresh-token reuse revokes every session). */
   commit = false;
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message); }
 }
-const badRequest = (m: string, d?: unknown) => new HttpError(400, 'BAD_REQUEST', m, d);
+export const badRequest = (m: string, d?: unknown) => new HttpError(400, 'BAD_REQUEST', m, d);
 const unauthorized = (m = 'Authentication required') => new HttpError(401, 'UNAUTHORIZED', m);
-const forbidden = (m = 'You do not have permission to perform this action') => new HttpError(403, 'FORBIDDEN', m);
-const notFound = (m = 'Resource not found') => new HttpError(404, 'NOT_FOUND', m);
-const conflict = (m: string) => new HttpError(409, 'CONFLICT', m);
+export const forbidden = (m = 'You do not have permission to perform this action') => new HttpError(403, 'FORBIDDEN', m);
+export const notFound = (m = 'Resource not found') => new HttpError(404, 'NOT_FOUND', m);
+export const conflict = (m: string) => new HttpError(409, 'CONFLICT', m);
 
 /** Collects field errors like zod's flattenError(...).fieldErrors. */
-class V {
+export class V {
   errors: Record<string, string[]> = {};
   constructor(private src: Record<string, unknown>) {}
   private add(k: string, m: string) { (this.errors[k] ??= []).push(m); }
@@ -194,7 +195,7 @@ class V {
   }
 }
 
-const paginate = <T>(items: T[], q: { page: number; pageSize: number }) => ({
+export const paginate = <T>(items: T[], q: { page: number; pageSize: number }) => ({
   items: items.slice((q.page - 1) * q.pageSize, q.page * q.pageSize),
   page: q.page,
   pageSize: q.pageSize,
@@ -206,7 +207,7 @@ function validZone(tz: string) {
 }
 const readSettings = (s: Partial<CompanySettings> | undefined): CompanySettings => ({ ...DEFAULT_SETTINGS, ...(s ?? {}) });
 const companyRef = (c: Company) => ({ id: c.id, code: c.code, name: c.name });
-const contains = (hay: string | null | undefined, needle: string) => (hay ?? '').toLowerCase().includes(needle.toLowerCase());
+export const contains = (hay: string | null | undefined, needle: string) => (hay ?? '').toLowerCase().includes(needle.toLowerCase());
 function publicUser(db: Db, { password: _p, ...u }: DbUser): User {
   const c = u.companyId ? db.companies.find((x) => x.id === u.companyId) : undefined;
   return { ...u, company: c ? companyRef(c) : null };
@@ -278,7 +279,7 @@ type MoveInput =
   | { type: 'TRANSFER'; productId: string; fromWarehouseId: string; toWarehouseId: string; quantity: string; reference?: string; note?: string }
   | { type: 'ADJUSTMENT'; productId: string; warehouseId: string; countedQuantity: string; reference?: string; note: string };
 
-function move(db: Db, companyId: string, userId: string, input: MoveInput, when = nowIso()): DbMovement {
+export function move(db: Db, companyId: string, userId: string, input: MoveInput, when = nowIso()): DbMovement {
   // Another company's products and warehouses are reported as not found.
   const product = db.products.find((p) => p.id === input.productId && p.companyId === companyId);
   if (!product) throw notFound('Product not found');
@@ -378,6 +379,7 @@ export class DemoServer {
 
   transport: Transport = async (req) => {
     if (this.persist) await new Promise((r) => setTimeout(r, 120)); // feel like a network call
+    if (prepareTrade(this.db)) this.save();
     // Work on a copy: a request that fails half-way changes nothing, like a database transaction.
     const draft = structuredClone(this.db);
     try {
@@ -652,6 +654,10 @@ export class DemoServer {
         }
       }
     }
+
+    // Purchase and sales: demo only, see mockTrade.ts.
+    const trade = tradeRoutes(db, me, req, seg);
+    if (trade) return trade;
 
     throw new HttpError(404, 'NOT_FOUND', `Route ${method} ${path} not found`);
   }

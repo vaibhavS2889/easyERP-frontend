@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { all } from '../api/endpoints';
-import type { Movement, Product, StockRow, Warehouse } from '../api/types';
+import type { Movement, Order, Product, StockRow, Warehouse } from '../api/types';
 import { GroupedBars, RankBars } from '../components/charts';
 import { Card, ErrorNote, PageHeader, Stat } from '../components/ui';
 import { addDays, compact, count, dayOf, dayStart, fmtDateTime, fmtDayMonth, hourNow, money, qty } from '../lib/format';
@@ -116,16 +116,51 @@ export default function Dashboard() {
         </Card>
       </div>
 
+      {can.trade && <TradeTodo />}
+
       <Card title="Quick actions">
         <div className="row gap wrap">
           <Link className="btn primary" to="/movements?new=RECEIPT">Record receipt</Link>
           <Link className="btn" to="/movements?new=ISSUE">Issue stock</Link>
           <Link className="btn" to="/movements?new=TRANSFER">Transfer</Link>
           {can.adjustStock && <Link className="btn" to="/movements?new=ADJUSTMENT">Stock count</Link>}
+          {can.trade && <Link className="btn" to="/purchase?new=1">New purchase order</Link>}
+          {can.trade && <Link className="btn" to="/sales?new=1">New quote</Link>}
           {can.manageInventory && <Link className="btn" to="/products?new=1">New product</Link>}
           {can.manageUsers && <Link className="btn" to="/users?new=1">New user</Link>}
         </div>
       </Card>
     </>
+  );
+}
+
+/** Purchase and sales work that is waiting, with a link to each list. */
+function TradeTodo() {
+  const { can } = useSession();
+  const t = useLoad(async (api) => {
+    const [po, so] = await Promise.all([all<Order>((p) => api.orders('PURCHASE', p)), all<Order>((p) => api.orders('SALE', p))]);
+    return { po, so };
+  }, []);
+  if (!t.data) return null;
+  const { po, so } = t.data;
+  const n = (list: Order[], ...s: Order['status'][]) => list.filter((o) => s.includes(o.status)).length;
+  const due = (list: Order[]) => list.filter((o) => o.status === 'CLOSED' && o.paymentStatus !== 'PAID')
+    .reduce((a, o) => a + Number(o.document!.total) - Number(o.paid), 0);
+  const rows: [string, string, number | string, boolean][] = [
+    ...(can.manageTrade ? [['Purchase orders to approve', '/purchase?status=PENDING_APPROVAL', n(po, 'PENDING_APPROVAL'), n(po, 'PENDING_APPROVAL') > 0] as [string, string, number, boolean]] : []),
+    ['Purchase orders to receive', '/purchase', n(po, 'APPROVED', 'PARTIALLY_RECEIVED'), n(po, 'APPROVED', 'PARTIALLY_RECEIVED') > 0],
+    ['Sales orders to deliver', '/sales', n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED'), n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED') > 0],
+    ['Quotes waiting for the customer', '/sales', n(so, 'QUOTE'), false],
+    ['Owed to vendors', '/purchase', money(due(po)), due(po) > 0],
+    ['Owed by customers', '/sales', money(due(so)), due(so) > 0],
+  ];
+  return (
+    <Card title="Buy and sell: waiting on you">
+      <ul className="todo">
+        {rows.map(([label, to, value, hot]) => (
+          <li key={label}><Link to={to}>{label}<span className={hot ? 'count' : 'count zero'}>{value}</span></Link></li>
+        ))}
+      </ul>
+    </Card>
   );
 }
