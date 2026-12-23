@@ -124,8 +124,8 @@ export default function Dashboard() {
           <Link className="btn" to="/movements?new=ISSUE">Issue stock</Link>
           <Link className="btn" to="/movements?new=TRANSFER">Transfer</Link>
           {can.adjustStock && <Link className="btn" to="/movements?new=ADJUSTMENT">Stock count</Link>}
-          {can.trade && <Link className="btn" to="/purchase?new=1">New purchase order</Link>}
-          {can.trade && <Link className="btn" to="/sales?new=1">New quote</Link>}
+          {can.module.purchase && <Link className="btn" to="/purchase?new=1">New purchase order</Link>}
+          {can.module.sales && <Link className="btn" to="/sales?new=1">New quote</Link>}
           {can.manageInventory && <Link className="btn" to="/products?new=1">New product</Link>}
           {can.manageUsers && <Link className="btn" to="/users?new=1">New user</Link>}
         </div>
@@ -138,7 +138,8 @@ export default function Dashboard() {
 function TradeTodo() {
   const { can } = useSession();
   const t = useLoad(async (api) => {
-    const [po, so] = await Promise.all([all<Order>((p) => api.orders('PURCHASE', p)), all<Order>((p) => api.orders('SALE', p))]);
+    const none = Promise.resolve([] as Order[]);
+    const [po, so] = await Promise.all([can.module.purchase ? all<Order>((p) => api.orders('PURCHASE', p)) : none, can.module.sales ? all<Order>((p) => api.orders('SALE', p)) : none]);
     return { po, so };
   }, []);
   if (!t.data) return null;
@@ -146,13 +147,15 @@ function TradeTodo() {
   const n = (list: Order[], ...s: Order['status'][]) => list.filter((o) => s.includes(o.status)).length;
   const due = (list: Order[]) => list.filter((o) => o.status === 'CLOSED' && o.paymentStatus !== 'PAID')
     .reduce((a, o) => a + Number(o.document!.total) - Number(o.paid), 0);
-  const rows: [string, string, number | string, boolean][] = [
-    ...(can.manageTrade ? [['Purchase orders to approve', '/purchase?status=PENDING_APPROVAL', n(po, 'PENDING_APPROVAL'), n(po, 'PENDING_APPROVAL') > 0] as [string, string, number, boolean]] : []),
-    ['Purchase orders to receive', '/purchase', n(po, 'APPROVED', 'PARTIALLY_RECEIVED'), n(po, 'APPROVED', 'PARTIALLY_RECEIVED') > 0],
-    ['Sales orders to deliver', '/sales', n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED'), n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED') > 0],
-    ['Quotes waiting for the customer', '/sales', n(so, 'QUOTE'), false],
-    ['Owed to vendors', '/purchase', money(due(po)), due(po) > 0],
-    ['Owed by customers', '/sales', money(due(so)), due(so) > 0],
+  type Row = [string, string, number | string, boolean];
+  const P = can.module.purchase, S = can.module.sales;
+  const rows: Row[] = [
+    ...(P && can.manageTrade ? [['Purchase orders to approve', '/purchase?status=PENDING_APPROVAL', n(po, 'PENDING_APPROVAL'), n(po, 'PENDING_APPROVAL') > 0] as Row] : []),
+    ...(P ? [['Purchase orders to receive', '/purchase', n(po, 'APPROVED', 'PARTIALLY_RECEIVED'), n(po, 'APPROVED', 'PARTIALLY_RECEIVED') > 0] as Row] : []),
+    ...(S ? [['Sales orders to deliver', '/sales', n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED'), n(so, 'CONFIRMED', 'PARTIALLY_DELIVERED') > 0] as Row,
+      ['Quotes waiting for the customer', '/sales', n(so, 'QUOTE'), false] as Row] : []),
+    ...(P ? [['Owed to vendors', '/purchase', money(due(po)), due(po) > 0] as Row] : []),
+    ...(S ? [['Owed by customers', '/sales', money(due(so)), due(so) > 0] as Row] : []),
   ];
   return (
     <Card title="Buy and sell: waiting on you">

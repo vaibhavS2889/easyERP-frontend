@@ -51,7 +51,7 @@ export interface Db {
 
 const DB_VERSION = 2;
 const DB_KEY = 'easyerp:demo-api:v2';
-const MODULE_NAMES: ModuleName[] = ['inventory'];
+const MODULE_NAMES: ModuleName[] = ['inventory', 'purchase', 'sales'];
 const ACCESS_TTL = 15 * 60 * 1000;
 const REFRESH_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -141,7 +141,9 @@ export class V {
     if (!Array.isArray(v)) { this.add(k, 'Invalid input: expected array, received ' + typeof v); return undefined; }
     const bad = v.filter((m) => !MODULE_NAMES.includes(m as ModuleName));
     if (bad.length) { this.add(k, `Invalid input: expected ${MODULE_NAMES.map((m) => `"${m}"`).join('|')}`); return undefined; }
-    return [...new Set(v as ModuleName[])];
+    // Purchase and sales move stock, so they need inventory (demo-only modules, see mockTrade.ts).
+    if ((v.includes('purchase') || v.includes('sales')) && !v.includes('inventory')) { this.add(k, 'Purchase and Sales need the Inventory module'); return undefined; }
+    return MODULE_NAMES.filter((m) => v.includes(m));
   }
   /** Partial company settings, strict like the backend's schema; every problem is reported under `k`. */
   settings(k: string): Partial<CompanySettings> | undefined {

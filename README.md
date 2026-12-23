@@ -75,7 +75,7 @@ Vercel builds this repository with `npm run build` and serves `dist/` (see `verc
 
 ## Purchase and sales (prototype)
 
-Purchase and Sales work end to end on the in-browser demo data only; easyERP-backend doesn't serve them yet, so on a live server they stay under "Planned". The demo server's routes in `src/api/mockTrade.ts` are a proposal for the backend, in the same style as the inventory API:
+Purchase and Sales work end to end on the in-browser demo data only. They are company modules (`purchase`, `sales`, each needing `inventory`) that the platform owner switches on per company; the demo offers them, and the Demo Company has both. easyERP-backend doesn't serve them yet, so a live server's company form doesn't offer them and they stay under "Planned". The demo server's routes in `src/api/mockTrade.ts` are a proposal for the backend, in the same style as the inventory API:
 
 - `GET/POST /purchase/vendors`, `PATCH /purchase/vendors/:id`, and the same under `/sales/customers`
 - `GET/POST /purchase/orders`, `GET/PATCH /purchase/orders/:id`, then `POST /purchase/orders/:id/` + `submit`, `approve`, `reject`, `receive`, `bill`, `payments`, `cancel`

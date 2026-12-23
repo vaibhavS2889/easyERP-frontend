@@ -72,6 +72,8 @@ function seedDemo(db: WithTrade, t: TradeDb, cid: string) {
   t.seeded.push(cid);
   const company = db.companies.find((c) => c.id === cid);
   if (company?.code !== 'DEMO') return;
+  // The Demo Company gets every module, so the whole prototype can be tried.
+  for (const m of ['purchase', 'sales'] as const) if (!company.enabledModules.includes(m)) company.enabledModules.push(m);
   const at = nowIso();
   const party = (kind: PartyKind, name: string, state: string, gstin: string | null, phone: string, email: string, address: string): DbParty => {
     const p: DbParty = { id: uuid(), companyId: cid, kind, name, gstin, state, phone, email, address, isActive: true, createdAt: at, updatedAt: at };
@@ -118,7 +120,10 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
   if (!me.companyId) throw forbidden('Sign in as a company user to use this');
   const cid = me.companyId;
   const company = db.companies.find((c) => c.id === cid)!;
-  if (!company.enabledModules.includes('inventory')) throw forbidden('Purchase and sales need the inventory module');
+  const has = (m: 'purchase' | 'sales') => company.enabledModules.includes(m);
+  if (area === 'purchase' && !has('purchase')) throw forbidden('The purchase module is not enabled for your company');
+  if (area === 'sales' && !has('sales')) throw forbidden('The sales module is not enabled for your company');
+  if (area === 'trade' && !has('purchase') && !has('sales')) throw forbidden('The purchase and sales modules are not enabled for your company');
   const t = trade(db);
   const q = (req.query ?? {}) as Record<string, unknown>;
   const body = (req.body ?? {}) as Record<string, unknown>;

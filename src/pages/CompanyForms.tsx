@@ -1,3 +1,4 @@
+import { useSession } from '../session';
 import { DATE_FORMATS, MODULES, type CompanySettings, type DateFormat, type ModuleName } from '../api/types';
 import { Field } from '../components/ui';
 
@@ -55,16 +56,27 @@ export function SettingsFields({ value, onChange, error }: { value: CompanySetti
 }
 
 export function ModulePicker({ value, onChange, error }: { value: ModuleName[]; onChange: (m: ModuleName[]) => void; error?: string[] }) {
+  const { backend } = useSession();
+  // Purchase and Sales exist only on the in-browser demo for now; a live server would reject them.
+  const offered = MODULES.filter((m) => !m.demoOnly || backend.mode === 'demo' || value.includes(m.key));
+  const neededBy = (k: ModuleName) => MODULES.filter((m) => m.requires === k && value.includes(m.key));
+  const toggle = (k: ModuleName, on: boolean) => {
+    if (on) onChange([...new Set([...value, k, ...MODULES.filter((m) => m.key === k && m.requires).map((m) => m.requires!)])]);
+    else onChange(value.filter((x) => x !== k));
+  };
   return (
     <fieldset className="module-picker">
       <legend className="field-label">Modules</legend>
-      {MODULES.map((m) => (
-        <label key={m.key} className="check">
-          <input type="checkbox" checked={value.includes(m.key)} onChange={(e) => onChange(e.target.checked ? [...value, m.key] : value.filter((x) => x !== m.key))} />
-          <span><strong>{m.label}</strong> <span className="muted small">{m.help}</span></span>
-        </label>
-      ))}
-      <span className="field-hint">Users, profiles and company settings are always included. Sales, purchase and accounts will appear here as the API adds them.</span>
+      {offered.map((m) => {
+        const locked = value.includes(m.key) && neededBy(m.key).length > 0;
+        return (
+          <label key={m.key} className="check" title={locked ? `Needed by ${neededBy(m.key).map((x) => x.label).join(' and ')}` : undefined}>
+            <input type="checkbox" checked={value.includes(m.key)} disabled={locked} onChange={(e) => toggle(m.key, e.target.checked)} />
+            <span><strong>{m.label}</strong> <span className="muted small">{m.help}{m.requires ? `. Needs ${moduleLabel(m.requires)}` : ''}{m.demoOnly ? ' (prototype: demo data only)' : ''}</span></span>
+          </label>
+        );
+      })}
+      <span className="field-hint">Users, profiles and company settings are always included.{backend.mode === 'live' ? ' Purchase and Sales will appear here once the backend supports them.' : ''}</span>
       {error?.length ? <span className="field-error">{error[0]}</span> : null}
     </fieldset>
   );

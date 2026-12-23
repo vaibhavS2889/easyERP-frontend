@@ -39,6 +39,20 @@ describe('purchase and sales (demo)', () => {
     const pos = (await admin.orders('PURCHASE')).items;
     expect(pos.map((o) => o.status).sort()).toEqual(['APPROVED', 'DRAFT', 'PENDING_APPROVAL']);
     expect(await admin.tradeSettings()).toEqual({ approvalLimit: '5000', gstState: 'Maharashtra' });
+    expect((await admin.me()).company?.enabledModules).toEqual(['inventory', 'purchase', 'sales']);
+  });
+
+  it('lets the platform owner switch purchase and sales on per company, only with inventory', async () => {
+    const owner = await signIn('owner@easyerp.local', 'Owner1234!');
+    const admin = { email: `a${Date.now()}@x.io`, password: 'Abcdefg1', firstName: 'A', lastName: 'B' };
+    const bad = await failure(owner.createCompany({ code: 'NOINV', name: 'No inventory', enabledModules: ['sales'], admin }));
+    expect(bad.fieldErrors.enabledModules).toEqual(['Purchase and Sales need the Inventory module']);
+    const c = await owner.createCompany({ code: 'SELLS', name: 'Sells only', enabledModules: ['inventory', 'sales'], admin });
+    const them = await signIn(admin.email, admin.password);
+    expect((await them.parties('SALE')).total).toBe(0);
+    expect((await failure(them.orders('PURCHASE'))).message).toBe('The purchase module is not enabled for your company');
+    await owner.updateCompany(c.id, { enabledModules: ['inventory', 'sales', 'purchase'] });
+    expect((await them.orders('PURCHASE')).total).toBe(0);
   });
 
   it('runs a purchase order from approval to payment, adding stock on receipt', async () => {

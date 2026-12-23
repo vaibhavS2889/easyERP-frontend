@@ -160,10 +160,10 @@ describe.each(targets)('%s', (_name, makeTransport) => {
 
   it('signs in with the company, its settings and modules', async () => {
     const r = (await transport({ method: 'POST', path: '/auth/login', body: ADMIN })).body as { user: { companyId: string; company: unknown }; company: Record<string, unknown> };
-    expect(r.company).toMatchObject({ code: 'DEMO', name: 'Demo Company', isActive: true, enabledModules: ['inventory'], settings: { currency: 'INR', timezone: 'Asia/Kolkata', dateFormat: 'DD/MM/YYYY' } });
+    expect(r.company).toMatchObject({ code: 'DEMO', name: 'Demo Company', isActive: true, enabledModules: expect.arrayContaining(['inventory']), settings: { currency: 'INR', timezone: 'Asia/Kolkata', dateFormat: 'DD/MM/YYYY' } });
     expect(r.user.company).toEqual({ id: r.company.id, code: 'DEMO', name: 'Demo Company' });
     const me = await admin.me();
-    expect(me.company).toMatchObject({ code: 'DEMO', enabledModules: ['inventory'] });
+    expect(me.company).toMatchObject({ code: 'DEMO', enabledModules: expect.arrayContaining(['inventory']) });
     const owner = await signIn(OWNER);
     const om = await owner.me();
     expect([om.role, om.companyId, om.company]).toEqual(['SUPER_ADMIN', null, null]);

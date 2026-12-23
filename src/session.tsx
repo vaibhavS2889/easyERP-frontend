@@ -41,24 +41,27 @@ export interface Capabilities {
   manageUsers: boolean;
   /** Change the company's own name and settings. */
   manageCompany: boolean;
-  /** Purchase and sales: only the in-browser demo serves them so far. */
+  /** Purchase or sales is switched on (only the in-browser demo serves them so far). */
   trade: boolean;
   /** Approve POs, record bills and invoices, payments, cancel orders, add vendors and customers. */
   manageTrade: boolean;
 }
-export const capabilities = (role: Role | undefined, company: Company | null, demo = false): Capabilities => {
-  const inventory = !!company?.enabledModules.includes('inventory');
+export const capabilities = (role: Role | undefined, company: Company | null): Capabilities => {
+  const has = (m: ModuleName) => !!company?.enabledModules.includes(m);
+  const inventory = has('inventory');
+  const purchase = inventory && has('purchase');
+  const sales = inventory && has('sales');
   const companyStaff = role === 'ADMIN' || role === 'MANAGER';
   return {
     platformOwner: role === 'SUPER_ADMIN',
-    module: { inventory },
+    module: { inventory, purchase, sales },
     manageInventory: inventory && companyStaff,
     adjustStock: inventory && companyStaff,
     viewUsers: role === 'SUPER_ADMIN' || companyStaff,
     manageUsers: role === 'SUPER_ADMIN' || role === 'ADMIN',
     manageCompany: role === 'ADMIN' && !!company,
-    trade: demo && inventory,
-    manageTrade: demo && inventory && companyStaff,
+    trade: purchase || sales,
+    manageTrade: (purchase || sales) && companyStaff,
   };
 };
 
@@ -130,7 +133,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     logout: async () => { await client.logout(); signedOut(); window.location.hash = '#/'; },
     endSession: (message) => { client.endSession(); signedOut(); if (message) notify(message); },
     resetDemo: backend.mode === 'demo' ? () => { demo?.reset(); client.endSession(); signedOut(); notify('Demo data reset'); } : null,
-    can: capabilities(user?.role, company, backend.mode === 'demo'),
+    can: capabilities(user?.role, company),
     toasts,
     notify,
     fail,

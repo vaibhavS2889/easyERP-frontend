@@ -9,9 +9,15 @@ export type CompanyRole = Exclude<Role, 'SUPER_ADMIN'>;
 export const COMPANY_ROLES: CompanyRole[] = ['ADMIN', 'MANAGER', 'EMPLOYEE'];
 
 /** Modules a company can be given. Users, profile and company settings are always available. */
-export type ModuleName = 'inventory';
-export const MODULES: { key: ModuleName; label: string; help: string }[] = [
+export type ModuleName = 'inventory' | 'purchase' | 'sales';
+/**
+ * `requires`: switching this on needs that module too. `demoOnly`: only the in-browser demo serves it
+ * so far, so the platform owner is offered it only there.
+ */
+export const MODULES: { key: ModuleName; label: string; help: string; requires?: ModuleName; demoOnly?: boolean }[] = [
   { key: 'inventory', label: 'Inventory', help: 'Products, warehouses, stock and movements' },
+  { key: 'purchase', label: 'Purchase', help: 'Vendors, purchase orders, approvals, goods receipt, bills and payments', requires: 'inventory', demoOnly: true },
+  { key: 'sales', label: 'Sales', help: 'Customers, quotes, orders, delivery, GST invoices and payments', requires: 'inventory', demoOnly: true },
 ];
 
 export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';

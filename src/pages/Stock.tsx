@@ -32,7 +32,7 @@ export default function Stock() {
               { key: 's', label: 'Status', render: (r) => (Number(r.totalQuantity) === 0 ? <Badge tone="bad">Out of stock</Badge> : <Badge tone="warn">Low</Badge>) },
               { key: 'a', label: '', render: (r) => (
                 <div className="row gap">
-                  {can.trade && <Link className="btn sm primary" to={`/purchase?new=1&productId=${r.id}`}>Order more</Link>}
+                  {can.module.purchase && <Link className="btn sm primary" to={`/purchase?new=1&productId=${r.id}`}>Order more</Link>}
                   <Link className="btn sm" to={`/movements?new=RECEIPT&productId=${r.id}`}>Receive</Link>
                 </div>
               ) },
