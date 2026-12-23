@@ -7,7 +7,7 @@ const OWNER_ACCOUNT = { email: 'owner@easyerp.local', password: 'Owner1234!', ro
 const DEMO_ACCOUNTS = [
   { email: 'admin@easyerp.local', password: 'ChangeMe123!', role: 'Admin', note: 'Demo Company: full access' },
   { email: 'manager@easyerp.local', password: 'Demo1234!', role: 'Manager', note: 'manages inventory, views users' },
-  { email: 'employee@easyerp.local', password: 'Demo1234!', role: 'Employee', note: 'receipts, issues, transfers' },
+  { email: 'employee@easyerp.local', password: 'Demo1234!', role: 'Employee', note: 'goods in, goods out, transfers' },
   { email: 'inactive@easyerp.local', password: 'Demo1234!', role: 'Deactivated', note: 'sign-in is refused' },
 ];
 

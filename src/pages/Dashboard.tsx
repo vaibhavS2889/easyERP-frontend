@@ -5,7 +5,7 @@ import { GroupedBars, RankBars } from '../components/charts';
 import { Card, ErrorNote, PageHeader, Stat } from '../components/ui';
 import { addDays, compact, count, dayOf, dayStart, fmtDateTime, fmtDayMonth, hourNow, money, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
-import { MovementBadge, MovementEffect, ProductLink, userName } from './shared';
+import { MovementBadge, MovementEffect, MovementReason, ProductLink, userName } from './shared';
 
 const BLUE = '#257de0';
 const ORANGE = '#f47230';
@@ -73,14 +73,14 @@ export default function Dashboard() {
         <Stat label="Active products" value={count(activeProducts)} sub={`${data.products.length - activeProducts} inactive`} />
         <Stat label="Low or out of stock" value={count(data.low.length)} tone={data.low.length ? 'bad' : undefined} sub="at or below reorder level" />
         <Stat label="Movements, last 7 days" value={count(week.length)}
-          sub={`${week.filter((m) => m.type === 'RECEIPT').length} receipts · ${week.filter((m) => m.type === 'ISSUE').length} issues · ${week.filter((m) => m.type === 'TRANSFER').length} transfers`} />
+          sub={`${week.filter((m) => m.type === 'RECEIPT').length} goods in · ${week.filter((m) => m.type === 'ISSUE').length} goods out · ${week.filter((m) => m.type === 'TRANSFER').length} transfers`} />
       </div>
 
       <div className="grid-dash">
         <Card title={`Stock in vs out, last ${DAYS} days (at cost)`} className="span-2">
           <GroupedBars label="Stock received and issued per day, valued at cost" categories={days.map(dayLabel)}
             series={[{ name: 'Stock in', color: BLUE, values: inV }, { name: 'Stock out', color: ORANGE, values: outV }]} />
-          <p className="muted small">Receipts and upward adjustments count as in; issues and downward adjustments as out. Transfers are internal and left out.</p>
+          <p className="muted small">Goods in and upward adjustments count as in; goods out and downward adjustments as out. Transfers are internal and left out.</p>
         </Card>
         <Card title="Low stock" action={<Link className="link small" to="/stock?tab=low">View all</Link>}>
           {data.low.length ? (
@@ -108,7 +108,8 @@ export default function Dashboard() {
             {data.movements.slice(0, 6).map((m) => (
               <li key={m.id}>
                 <MovementBadge type={m.type} /> <Link className="link" to={`/products/${m.productId}`}>{m.product.sku}</Link> <MovementEffect m={m} />
-                <div className="muted small">{fmtDateTime(m.createdAt)} · {userName(m.createdBy)}{m.reference ? ` · ${m.reference}` : ''}</div>
+                {(m.note || m.reference) && <div className="small"><MovementReason m={m} /></div>}
+                <div className="muted small">{fmtDateTime(m.createdAt)} · {userName(m.createdBy)}</div>
               </li>
             ))}
             {!data.movements.length && <li className="muted">No movements in the last {DAYS} days.</li>}
@@ -120,8 +121,8 @@ export default function Dashboard() {
 
       <Card title="Quick actions">
         <div className="row gap wrap">
-          <Link className="btn primary" to="/movements?new=RECEIPT">Record receipt</Link>
-          <Link className="btn" to="/movements?new=ISSUE">Issue stock</Link>
+          <Link className="btn primary" to="/movements?new=RECEIPT">Record goods in</Link>
+          <Link className="btn" to="/movements?new=ISSUE">Record goods out</Link>
           <Link className="btn" to="/movements?new=TRANSFER">Transfer</Link>
           {can.adjustStock && <Link className="btn" to="/movements?new=ADJUSTMENT">Stock count</Link>}
           {can.module.purchase && <Link className="btn" to="/purchase?new=1">New purchase order</Link>}

@@ -1,14 +1,29 @@
 import { Link } from 'react-router-dom';
+import { useLoad, useSession } from '../session';
 import { all } from '../api/endpoints';
 import type { Movement, MovementType, Product, Warehouse } from '../api/types';
 import { Badge, type Tone } from '../components/ui';
 import { qty } from '../lib/format';
-import { useLoad } from '../session';
 
-export const MOVEMENT_LABEL: Record<MovementType, string> = { RECEIPT: 'Receipt', ISSUE: 'Issue', TRANSFER: 'Transfer', ADJUSTMENT: 'Adjustment' };
-const MOVEMENT_TONE: Record<MovementType, Tone> = { RECEIPT: 'good', ISSUE: 'warn', TRANSFER: 'info', ADJUSTMENT: 'neutral' };
+/** Plain words for the API's movement types: RECEIPT is goods in, ISSUE is goods out. */
+export const MOVEMENT_LABEL: Record<MovementType, string> = { RECEIPT: 'Goods in', ISSUE: 'Goods out', TRANSFER: 'Transfer', ADJUSTMENT: 'Adjustment' };
+const MOVEMENT_TONE: Record<MovementType, Tone> = { RECEIPT: 'good', ISSUE: 'neutral', TRANSFER: 'info', ADJUSTMENT: 'neutral' };
+const MOVEMENT_ICON: Record<MovementType, string> = { RECEIPT: '↓', ISSUE: '↑', TRANSFER: '⇄', ADJUSTMENT: '±' };
 
-export const MovementBadge = ({ type }: { type: MovementType }) => <Badge tone={MOVEMENT_TONE[type]}>{MOVEMENT_LABEL[type]}</Badge>;
+export const MovementBadge = ({ type }: { type: MovementType }) => <Badge tone={MOVEMENT_TONE[type]} icon={MOVEMENT_ICON[type]}>{MOVEMENT_LABEL[type]}</Badge>;
+
+/**
+ * Why the stock moved, in plain words: "Delivered to Kumar Builders · SO-0001", with the order number
+ * linking to that order when purchase or sales is on. Otherwise the reference and note as typed.
+ */
+export function MovementReason({ m }: { m: { reference: string | null; note: string | null } }) {
+  const { can } = useSession();
+  const ref = m.reference;
+  const area = ref && /^PO-\d+$/.test(ref) && can.module.purchase ? 'purchase' : ref && /^SO-\d+$/.test(ref) && can.module.sales ? 'sales' : null;
+  const refEl = ref ? (area ? <Link className="link" to={`/${area}?search=${encodeURIComponent(ref)}`} onClick={(e) => e.stopPropagation()}>{ref}</Link> : <span>{ref}</span>) : null;
+  if (!refEl && !m.note) return null;
+  return <span>{m.note}{m.note && refEl ? ' · ' : ''}{refEl}</span>;
+}
 
 /** "+10 into MAIN", "−2 from EAST", "5 MAIN → EAST". */
 export function MovementEffect({ m }: { m: Movement }) {

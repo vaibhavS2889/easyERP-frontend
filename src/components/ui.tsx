@@ -30,8 +30,8 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key:
 export type Tone = 'good' | 'warn' | 'bad' | 'info' | 'neutral';
 const ICON: Record<Tone, string> = { good: '✓', warn: '!', bad: '✕', info: '•', neutral: '○' };
 
-export function Badge({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`badge ${tone}`}><span aria-hidden>{ICON[tone]}</span>{children}</span>;
+export function Badge({ tone, icon, children }: { tone: Tone; icon?: string; children: ReactNode }) {
+  return <span className={`badge ${tone}`}><span aria-hidden>{icon ?? ICON[tone]}</span>{children}</span>;
 }
 
 export const ActiveBadge = ({ active }: { active: boolean }) => <Badge tone={active ? 'good' : 'neutral'}>{active ? 'Active' : 'Inactive'}</Badge>;

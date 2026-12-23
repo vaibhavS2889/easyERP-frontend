@@ -12,7 +12,7 @@ const ROLE_HELP: Record<Role, string> = {
   SUPER_ADMIN: 'Runs the platform: creates client companies and their users; belongs to no company',
   ADMIN: 'Everything in their company, including users and company settings',
   MANAGER: 'Products, warehouses, stock adjustments; can view users',
-  EMPLOYEE: 'Views inventory; records receipts, issues and transfers',
+  EMPLOYEE: 'Views inventory; records goods in, goods out and transfers',
 };
 
 /** Every client company, for the platform owner's pickers and filters. */

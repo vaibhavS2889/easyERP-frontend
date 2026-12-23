@@ -5,7 +5,7 @@ import type { Product, ProductInput } from '../api/types';
 import { ActiveBadge, ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Stat, useSubmit } from '../components/ui';
 import { fmtDateTime, money, qty } from '../lib/format';
 import { useDebounced, useLoad, useSession } from '../session';
-import { MovementBadge, MovementEffect, userName } from './shared';
+import { MovementBadge, MovementEffect, MovementReason, userName } from './shared';
 import { MovementForm } from './Movements';
 
 export default function Products() {
@@ -149,7 +149,7 @@ export function ProductDetail() {
               { key: 'when', label: 'When', render: (m) => fmtDateTime(m.createdAt) },
               { key: 'type', label: 'Type', render: (m) => <MovementBadge type={m.type} /> },
               { key: 'eff', label: 'Effect', render: (m) => <MovementEffect m={m} /> },
-              { key: 'ref', label: 'Reference / note', render: (m) => <>{m.reference ?? ''}{m.note && <div className="muted small">{m.note}</div>}</> },
+              { key: 'ref', label: 'Why', render: (m) => <span className="small"><MovementReason m={m} /></span> },
               { key: 'by', label: 'By', render: (m) => userName(m.createdBy) },
             ]} />
         </Card>

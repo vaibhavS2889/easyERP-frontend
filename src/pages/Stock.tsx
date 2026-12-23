@@ -14,7 +14,7 @@ export default function Stock() {
   return (
     <>
       <PageHeader title="Stock" sub="On-hand quantity per product and warehouse, kept by the movement ledger.">
-        <Link className="btn primary" to="/movements?new=RECEIPT">Record receipt</Link>
+        <Link className="btn primary" to="/movements?new=RECEIPT">Record goods in</Link>
         <Link className="btn" to="/movements?new=TRANSFER">Transfer</Link>
       </PageHeader>
       <Tabs value={tab} onChange={(t) => setParams(t === 'low' ? { tab: 'low' } : {})}

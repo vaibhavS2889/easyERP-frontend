@@ -3,8 +3,8 @@ import { Card, PageHeader } from '../components/ui';
 
 /** Release 1 modules from the sign-off document that the backend does not serve yet. */
 export const PLANNED: { key: string; label: string; icon: string; what: string }[] = [
-  { key: 'sales', label: 'Sales', icon: '↗', what: 'Quotation → order → delivery → GST invoice → receipt. Deliveries will post ISSUE movements against inventory.' },
-  { key: 'purchase', label: 'Purchase', icon: '↙', what: 'Requisition → PO → approval → goods receipt → bill with three-way match. Goods receipts will post RECEIPT movements.' },
+  { key: 'sales', label: 'Sales', icon: '↗', what: 'Quotation → order → delivery → GST invoice → receipt. Deliveries will record goods out of stock.' },
+  { key: 'purchase', label: 'Purchase', icon: '↙', what: 'Requisition → PO → approval → goods receipt → bill with three-way match. Receiving will record goods in.' },
   { key: 'accounting', label: 'Accounts & GST', icon: '₹', what: 'Double-entry journals posted by sales, purchase and stock; trial balance, P&L, GSTR-1 and GSTR-3B.' },
   { key: 'approvals', label: 'Approvals', icon: '✓', what: 'Threshold rules by document and amount, approve or reject with comments.' },
   { key: 'customise', label: 'Customise', icon: '✎', what: 'Custom fields, approval rules, print templates and numbering (customisation levels 1–3).' },

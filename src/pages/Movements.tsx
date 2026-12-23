@@ -4,7 +4,7 @@ import { MOVEMENT_TYPES, type Movement, type MovementType, type NewMovement } fr
 import { ApiTable, ErrorNote, Field, Modal, PageHeader, useSubmit } from '../components/ui';
 import { dayEnd, dayStart, fmtDateTime, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
-import { MOVEMENT_LABEL, MovementBadge, MovementEffect, ProductLink, useCatalog, userName } from './shared';
+import { MOVEMENT_LABEL, MovementBadge, MovementEffect, MovementReason, ProductLink, useCatalog, userName } from './shared';
 
 export default function Movements() {
   const [params, setParams] = useSearchParams();
@@ -69,7 +69,7 @@ export default function Movements() {
           { key: 'type', label: 'Type', render: (m) => <MovementBadge type={m.type} /> },
           { key: 'product', label: 'Product', render: (m) => <ProductLink p={m.product} /> },
           { key: 'eff', label: 'Effect', render: (m) => <MovementEffect m={m} /> },
-          { key: 'ref', label: 'Reference', render: (m) => m.reference ?? '' },
+          { key: 'ref', label: 'Why', render: (m) => <span className="small"><MovementReason m={m} /></span> },
           { key: 'by', label: 'By', render: (m) => userName(m.createdBy) },
         ]}
       />
@@ -95,7 +95,7 @@ function MovementDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <dt>Effect</dt><dd><MovementEffect m={m} /></dd>
           {m.fromWarehouse && <><dt>From</dt><dd>{m.fromWarehouse.code} · {m.fromWarehouse.name}</dd></>}
           {m.toWarehouse && <><dt>To</dt><dd>{m.toWarehouse.code} · {m.toWarehouse.name}</dd></>}
-          <dt>Reference</dt><dd>{m.reference ?? '—'}</dd>
+          <dt>Reference</dt><dd>{m.reference ? <MovementReason m={{ reference: m.reference, note: null }} /> : '—'}</dd>
           <dt>Note</dt><dd>{m.note ?? '—'}</dd>
           <dt>Recorded</dt><dd>{fmtDateTime(m.createdAt)} by {userName(m.createdBy)}</dd>
           <dt>ID</dt><dd className="mono">{m.id}</dd>
@@ -107,8 +107,8 @@ function MovementDetail({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 const HELP: Record<MovementType, string> = {
-  RECEIPT: 'Goods arriving into a warehouse, e.g. against a purchase order.',
-  ISSUE: 'Goods leaving a warehouse, e.g. to production or a customer.',
+  RECEIPT: 'Goods in: stock arriving into a warehouse, e.g. from a vendor.',
+  ISSUE: 'Goods out: stock leaving a warehouse, e.g. to a customer or to production.',
   TRANSFER: 'Move goods between two warehouses. Total stock is unchanged.',
   ADJUSTMENT: 'Enter the physically counted quantity; the difference is recorded. A reason is required.',
 };
