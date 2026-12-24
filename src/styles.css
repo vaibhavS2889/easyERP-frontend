@@ -46,6 +46,7 @@ pre { white-space: pre-wrap; font-family: inherit; margin: 0; }
 .row.end-items { align-items: flex-end; flex-wrap: wrap; }
 .spacer, .grow { flex: 1; }
 ul.plain { list-style: none; margin: 0; padding: 0; }
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
 
 /* layout */
 .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }

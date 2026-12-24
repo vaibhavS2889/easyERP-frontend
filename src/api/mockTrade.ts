@@ -6,6 +6,7 @@
  *   GET/POST /purchase/vendors, PATCH /purchase/vendors/:id     (and /sales/customers)
  *   GET/POST /purchase/orders, GET/PATCH /purchase/orders/:id    (and /sales/orders)
  *   POST /purchase/orders/:id/{submit|approve|reject|receive|bill|payments|cancel}
+ *   POST /purchase/orders/:id/change, POST /sales/orders/:id/change: change the items of an approved or confirmed order
  *   POST /sales/orders/:id/{confirm|deliver|invoice|payments|cancel}
  *   GET/PATCH /trade/settings
  */
@@ -24,6 +25,8 @@ interface DbOrder {
   document: { number: string; date: string; lines: { lineId: string; quantity: string }[] } | null;
   payments: { id: string; amount: string; date: string; reference: string | null; createdAt: string; createdById: string }[];
   history: { at: string; byId: string; action: string; note: string | null }[];
+  /** While a change waits for approval: the items and status to go back to if it's rejected. */
+  pendingChange?: { lines: DbLine[]; status: OrderStatus } | null;
   createdById: string; createdAt: string; updatedAt: string;
 }
 /** Kept on the demo database; added on first use so existing demo data isn't reset. */
@@ -216,6 +219,13 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
   if (seg[1] !== 'orders') return null;
   const orders = t.orders.filter((o) => o.companyId === cid && o.kind === kind);
   const expand = (o: DbOrder) => expandOrder(db, t, o);
+  /** The status that follows from how much has come in or gone out. */
+  const goodsStatus = (o: DbOrder): OrderStatus => {
+    const all = o.lines.every((l) => toMilli(l.done) >= toMilli(l.quantity));
+    const any = o.lines.some((l) => toMilli(l.done) > 0);
+    if (o.kind === 'PURCHASE') return all ? 'RECEIVED' : any ? 'PARTIALLY_RECEIVED' : 'APPROVED';
+    return all ? 'DELIVERED' : any ? 'PARTIALLY_DELIVERED' : 'CONFIRMED';
+  };
   const log = (o: DbOrder, action: string, note: string | null = null) => {
     const at = nowIso();
     o.history.push({ at, byId: me.id, action, note });
@@ -334,8 +344,70 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
       if (o.status !== 'PENDING_APPROVAL') throw conflict('This order is not waiting for approval');
       const n = note();
       if (action === 'reject' && !n) throw badRequest('Validation failed', { note: ['Say why it is rejected'] });
+      if (o.pendingChange) {
+        // Deciding on a change to an order that was already approved.
+        if (action === 'approve') { o.status = goodsStatus(o); log(o, 'Change approved', n); }
+        else { o.lines = o.pendingChange.lines; o.status = o.pendingChange.status; log(o, 'Change rejected: items put back as they were', n); }
+        o.pendingChange = null;
+        return ok(expand(o));
+      }
       o.status = action === 'approve' ? 'APPROVED' : 'REJECTED';
       log(o, action === 'approve' ? 'Approved' : 'Rejected', n);
+      return ok(expand(o));
+    }
+    case 'PURCHASE:change':
+    case 'SALE:change': {
+      const open: OrderStatus[] = kind === 'PURCHASE' ? ['APPROVED', 'PARTIALLY_RECEIVED', 'RECEIVED'] : ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED'];
+      if (o.document) throw conflict(kind === 'PURCHASE' ? 'The bill is recorded, so this order is closed: make a new order for more items' : 'The invoice is raised, so this order is closed: make a new order for more items');
+      if (!open.includes(o.status)) throw conflict(o.status === 'PENDING_APPROVAL' ? 'Wait for the approval decision before changing it again' : kind === 'PURCHASE' ? 'Only an approved order can be changed; edit a draft instead' : 'Only a confirmed order can be changed; edit a quote instead');
+      const v = new V(body);
+      const reason = v.str('reason', { max: 1000, optional: true, nullable: true });
+      if (!reason?.trim()) (v.errors.reason ??= []).push('Say why it is changing, e.g. “customer asked for 10 more”');
+      const lines = body2lines(v, body.lines);
+      const ids = (Array.isArray(body.lines) ? body.lines : []).map((r) => ((r ?? {}) as { id?: unknown }).id);
+      const word = kind === 'PURCHASE' ? 'received' : 'delivered';
+      const next: DbLine[] = lines.map((l, i) => {
+        const prev = typeof ids[i] === 'string' ? o.lines.find((x) => x.id === ids[i]) : undefined;
+        if (prev && toMilli(prev.done) > 0) {
+          if (l.productId && l.productId !== prev.productId) (v.errors[`lines.${i}.productId`] ??= []).push(`Can't swap an item that is already ${word}`);
+          if (l.quantity && toMilli(l.quantity) < toMilli(prev.done)) (v.errors[`lines.${i}.quantity`] ??= []).push(`At least ${prev.done}: that many are already ${word}`);
+        }
+        return { id: prev?.id ?? uuid(), ...l, done: prev?.done ?? '0' };
+      });
+      for (const prev of o.lines) {
+        if (toMilli(prev.done) > 0 && !next.some((l) => l.id === prev.id)) {
+          const p = db.products.find((x) => x.id === prev.productId)!;
+          (v.errors.lines ??= []).push(`${p.sku} can't be removed: ${prev.done} ${p.unit} already ${word}`);
+        }
+      }
+      v.done();
+      checkRefs(undefined, undefined, next.filter((l) => !o.lines.some((x) => x.id === l.id && x.productId === l.productId)));
+      // What changed, in plain words, for the history.
+      const sku = (pid: string) => db.products.find((x) => x.id === pid)!;
+      const parts: string[] = [];
+      for (const l of next) {
+        const prev = o.lines.find((x) => x.id === l.id);
+        const p = sku(l.productId);
+        if (!prev) parts.push(`added ${p.sku} ${l.quantity} ${p.unit}`);
+        else {
+          if (prev.quantity !== l.quantity) parts.push(`${p.sku} ${prev.quantity} → ${l.quantity} ${p.unit}`);
+          if (paise(prev.unitPrice) !== paise(l.unitPrice)) parts.push(`${p.sku} rate ₹${rupees(paise(prev.unitPrice))} → ₹${rupees(paise(l.unitPrice))}`);
+          if (prev.taxRate !== l.taxRate) parts.push(`${p.sku} GST ${prev.taxRate}% → ${l.taxRate}%`);
+        }
+      }
+      for (const prev of o.lines) if (!next.some((l) => l.id === prev.id)) { const p = sku(prev.productId); parts.push(`removed ${p.sku}`); }
+      if (!parts.length) throw badRequest('Validation failed', { lines: ['Nothing changed'] });
+      const before = { lines: o.lines, status: o.status, total: e.total };
+      o.lines = next;
+      o.status = goodsStatus(o);
+      const after = expand(o);
+      const what = `Order changed: ${parts.join(', ')}; total ₹${before.total} → ₹${after.total}`;
+      // A bigger purchase over the limit goes back for approval, unless a manager or admin made the change.
+      if (kind === 'PURCHASE' && !staff && after.needsApproval && paise(after.total) > paise(before.total)) {
+        o.pendingChange = { lines: before.lines, status: before.status };
+        o.status = 'PENDING_APPROVAL';
+        log(o, `${what}. Sent for approval`, reason!.trim());
+      } else log(o, what, reason!.trim());
       return ok(expand(o));
     }
     case 'SALE:confirm': {
@@ -488,6 +560,7 @@ function expandOrder(db: WithTrade, t: TradeDb, o: DbOrder): Order {
     subtotal: rupees(sub), tax: rupees(tax), total: rupees(sub + tax),
     taxSplit: party.state === s.gstState ? 'INTRA' : 'INTER',
     needsApproval: o.kind === 'PURCHASE' && sub + tax > paise(s.approvalLimit),
+    changePending: !!o.pendingChange,
     document,
     payments: o.payments.map(({ createdById: _b, ...p }) => p),
     paid: rupees(paid),

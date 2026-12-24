@@ -153,4 +153,47 @@ describe('purchase and sales (demo)', () => {
     expect(await onHand(admin, 'HELMET-Y', 'EAST')).toBe('80');
     expect(done.lines[0].sources).toEqual([{ warehouse: { id: east.id, code: 'EAST', name: 'East Depot' }, quantity: '20' }]);
   });
+
+  it('changes a confirmed sale: more items, never below what has left, logged with the reason', async () => {
+    const main = (await admin.warehouses({ search: 'MAIN' })).items[0];
+    const [bolt, nut] = await Promise.all(['BOLT-M8', 'NUT-M8'].map(async (k) => (await admin.products({ search: k })).items[0]));
+    const customer = (await admin.parties('SALE')).items.find((p) => p.name === 'Kumar Builders')!;
+    const so = await emp.createOrder('SALE', { partyId: customer.id, warehouseId: main.id, orderDate: '2026-12-24', lines: [{ productId: bolt.id, quantity: '200', unitPrice: '0.25', taxRate: '18' }] });
+    // A quote is edited, not changed.
+    expect((await failure(emp.orderAction('SALE', so.id, 'change', { reason: 'x', lines: [] }))).status).toBe(409);
+    await emp.orderAction('SALE', so.id, 'confirm');
+    const line = so.lines[0];
+    expect((await failure(emp.orderAction('SALE', so.id, 'change', { lines: [{ id: line.id, productId: bolt.id, quantity: '300', unitPrice: '0.25', taxRate: '18' }] }))).fieldErrors.reason).toBeTruthy();
+    await emp.orderAction('SALE', so.id, 'deliver', { lines: [{ lineId: line.id, quantity: '150' }] });
+    const tooLow = await failure(emp.orderAction('SALE', so.id, 'change', { reason: 'fewer', lines: [{ id: line.id, productId: bolt.id, quantity: '100', unitPrice: '0.25', taxRate: '18' }] }));
+    expect(tooLow.fieldErrors['lines.0.quantity']).toEqual(['At least 150: that many are already delivered']);
+    const removed = await failure(emp.orderAction('SALE', so.id, 'change', { reason: 'swap', lines: [{ productId: nut.id, quantity: '10', unitPrice: '0.10', taxRate: '18' }] }));
+    expect(removed.fieldErrors.lines).toEqual(['BOLT-M8 can\'t be removed: 150 pcs already delivered']);
+    const changed = await emp.orderAction('SALE', so.id, 'change', { reason: 'Customer called for more', lines: [
+      { id: line.id, productId: bolt.id, quantity: '300', unitPrice: '0.25', taxRate: '18' },
+      { productId: nut.id, quantity: '100', unitPrice: '0.10', taxRate: '18' },
+    ] });
+    expect(changed).toMatchObject({ status: 'PARTIALLY_DELIVERED', total: '100.30' });
+    expect(changed.lines.map((l) => [l.product.sku, l.quantity, l.done])).toEqual([['BOLT-M8', '300', '150'], ['NUT-M8', '100', '0']]);
+    expect(changed.history.at(-1)).toMatchObject({ action: 'Order changed: BOLT-M8 200 → 300 pcs, added NUT-M8 100 pcs; total ₹59.00 → ₹100.30', note: 'Customer called for more' });
+    await admin.orderAction('SALE', so.id, 'invoice', { date: '2026-12-24' });
+    expect((await failure(emp.orderAction('SALE', so.id, 'change', { reason: 'late', lines: [] }))).message).toMatch(/invoice is raised/);
+  });
+
+  it('sends a purchase change over the limit back for approval, and a rejection puts it back', async () => {
+    const po = (await admin.orders('PURCHASE', { status: 'APPROVED' })).items.find((o) => o.number === 'PO-0001')!; // ₹731.60
+    const lines = po.lines.map((l) => ({ id: l.id, productId: l.product.id, quantity: l.quantity, unitPrice: l.unitPrice, taxRate: l.taxRate }));
+    const big = await emp.orderAction('PURCHASE', po.id, 'change', { reason: 'Bigger job', lines: [{ ...lines[0], quantity: '6000' }, lines[1]] });
+    expect([big.status, big.changePending]).toEqual(['PENDING_APPROVAL', true]);
+    expect((await failure(emp.orderAction('PURCHASE', po.id, 'receive', { lines: [{ lineId: lines[0].id, quantity: '1' }] }))).status).toBe(409);
+    const back = await admin.orderAction('PURCHASE', po.id, 'reject', { note: 'Too many' });
+    expect([back.status, back.changePending, back.total, back.lines[0].quantity]).toEqual(['APPROVED', false, '731.60', '200']);
+    // Again, approved this time.
+    await emp.orderAction('PURCHASE', po.id, 'change', { reason: 'Bigger job', lines: [{ ...lines[0], quantity: '6000' }, lines[1]] });
+    const ok = await admin.orderAction('PURCHASE', po.id, 'approve');
+    expect([ok.status, ok.changePending, ok.lines[0].quantity]).toEqual(['APPROVED', false, '6000']);
+    // A manager's own change doesn't need a second approval.
+    const mine = await admin.orderAction('PURCHASE', po.id, 'change', { reason: 'Even more', lines: [{ ...lines[0], quantity: '7000' }, lines[1]] });
+    expect(mine.status).toBe('APPROVED');
+  });
 });

@@ -302,6 +302,8 @@ export interface Order {
   /** INTRA: CGST + SGST (same state as the company); INTER: IGST. */
   taxSplit: 'INTRA' | 'INTER';
   needsApproval: boolean;
+  /** A change to an approved purchase order is waiting for a manager's or admin's approval. */
+  changePending: boolean;
   document: OrderDocument | null;
   payments: Payment[];
   paid: string;

@@ -138,11 +138,14 @@ function OrderList({ kind }: { kind: TradeKind }) {
 
 // ─── New or edit order ───
 
-interface DraftLine { productId: string; quantity: string; unitPrice: string; taxRate: string }
+interface DraftLine { id?: string; productId: string; quantity: string; unitPrice: string; taxRate: string }
 
-function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKind; order?: Order; productId?: string; onClose: () => void; onSaved: (o: Order) => void }) {
+/** New order, edit of a draft or quote, or (`change`) a change to the items of an approved or confirmed order. */
+function OrderForm({ kind, order, productId, change = false, onClose, onSaved }: { kind: TradeKind; order?: Order; productId?: string; change?: boolean; onClose: () => void; onSaved: (o: Order) => void }) {
   const w = WORDS[kind];
-  const { api, notify } = useSession();
+  const { api, notify, can } = useSession();
+  const [reason, setReason] = useState('');
+  const doneOf = (id?: string) => Number(order?.lines.find((l) => l.id === id)?.done ?? 0);
   const cat = useCatalog();
   const parties = useLoad((a) => all<Party>((p) => a.parties(kind, { ...p, isActive: true })), [kind]);
   const settings = useLoad((a) => a.tradeSettings(), []);
@@ -155,7 +158,7 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
   const [orderDate, setOrderDate] = useState(order?.orderDate ?? today());
   const [notes, setNotes] = useState(order?.notes ?? '');
   const [lines, setLines] = useState<DraftLine[]>(order
-    ? order.lines.map((l) => ({ productId: l.product.id, quantity: l.quantity, unitPrice: l.unitPrice, taxRate: l.taxRate }))
+    ? order.lines.map((l) => ({ id: l.id, productId: l.product.id, quantity: l.quantity, unitPrice: l.unitPrice, taxRate: l.taxRate }))
     : [{ productId: productId ?? '', quantity: '', unitPrice: '', taxRate: '18' }]);
   const wh = warehouseId || warehouses.find((x) => x.code === 'MAIN')?.id || warehouses[0]?.id || '';
   const stock = useLoad((a) => (kind === 'SALE' && wh ? all<StockRow>((p) => a.stock({ ...p, warehouseId: wh })) : Promise.resolve([])), [kind, wh]);
@@ -178,16 +181,20 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
   const overLimit = kind === 'PURCHASE' && settings.data && totals.total > Number(settings.data.approvalLimit);
 
   const { busy, submit, fieldErrors: fe, general } = useSubmit(() => {
-    const body = { partyId, warehouseId: wh, orderDate, notes: notes.trim() || null, lines: effective.filter((l) => l.productId || l.quantity) };
+    const kept = effective.filter((l) => l.productId || l.quantity);
+    if (order && change) return api.orderAction(kind, order.id, 'change', { reason: reason.trim(), lines: kept });
+    const body = { partyId, warehouseId: wh, orderDate, notes: notes.trim() || null, lines: kept.map(({ id: _id, ...l }) => l) };
     return order ? api.updateOrder(kind, order.id, body) : api.createOrder(kind, body);
-  }, (o) => { notify(order ? `Saved ${o.number}` : `Created ${o.number}`); onSaved(o); });
+  }, (o) => { notify(change ? (o.changePending ? `${o.number}: change sent for approval` : `${o.number} changed`) : order ? `Saved ${o.number}` : `Created ${o.number}`); onSaved(o); });
+  const reapproval = change && kind === 'PURCHASE' && !can.manageTrade && overLimit && totals.total > Number(order!.total) + 0.004;
   const lineErrors = Object.entries(fe).filter(([k]) => k.startsWith('lines'));
 
   return (
-    <Modal title={order ? `Edit ${order.number}` : kind === 'SALE' ? 'New quote' : 'New purchase order'} onClose={onClose} wide>
+    <Modal title={change ? `Change ${order!.number}` : order ? `Edit ${order.number}` : kind === 'SALE' ? 'New quote' : 'New purchase order'} onClose={onClose} wide>
       <form onSubmit={submit}>
         <ErrorNote error={cat.error ?? parties.error} />
-        <div className="grid-3">
+        {change && <p className="muted">Change quantities, rates or GST, or add items. Items already {kind === 'PURCHASE' ? 'received' : 'delivered'} stay: you can raise them but not go below what has {kind === 'PURCHASE' ? 'arrived' : 'left'}.</p>}
+        <fieldset disabled={change} className="plain"><div className="grid-3">
           <Field label={`${w.Party} *`} error={fe.partyId} hint={party ? `${party.state}${party.gstin ? ` · GSTIN ${party.gstin}` : ''}` : undefined}>
             <select value={partyId} onChange={(e) => setPartyId(e.target.value)} required autoFocus>
               <option value="">Select a {w.party}…</option>
@@ -200,7 +207,7 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
             </select>
           </Field>
           <Field label="Date *" error={fe.orderDate}><input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} required /></Field>
-        </div>
+        </div></fieldset>
         {parties.data && !parties.data.length && <p className="note">No {w.party}s yet. Add one on the {w.parties} tab first.</p>}
 
         <div className="lines">
@@ -210,17 +217,19 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
               {effective.map((l, i) => {
                 const p = products.find((x) => x.id === l.productId);
                 const amount = Number(l.quantity || 0) * Number(l.unitPrice || 0);
-                const short = kind === 'SALE' && p && Number(l.quantity) > Number(onHand(p.id));
+                const short = kind === 'SALE' && p && Number(l.quantity) - doneOf(l.id) > Number(onHand(p.id));
+                const moved = change ? doneOf(l.id) : 0;
                 return (
                   <tr key={i}>
                     <td>
-                      <select value={l.productId} onChange={(e) => set(i, { productId: e.target.value, unitPrice: '' })} aria-label={`Item ${i + 1}`}>
+                      <select value={l.productId} onChange={(e) => set(i, { productId: e.target.value, unitPrice: '' })} aria-label={`Item ${i + 1}`} disabled={moved > 0}>
                         <option value="">Select an item…</option>
                         {products.map((x) => <option key={x.id} value={x.id}>{x.sku} · {x.name}</option>)}
                       </select>
                       {kind === 'SALE' && p && <div className={`field-hint ${short ? 'text-bad' : ''}`}>{qty(onHand(p.id))} {p.unit} in stock here{short ? ': not enough to deliver all of it' : ''}</div>}
+                      {moved > 0 && p && <div className="field-hint">{qty(String(moved))} {p.unit} already {kind === 'PURCHASE' ? 'received' : 'delivered'}</div>}
                     </td>
-                    <td className="num"><input type="number" min="0" step="any" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} aria-label={`Quantity ${i + 1}`} />{p && <span className="muted small"> {p.unit}</span>}</td>
+                    <td className="num"><input type="number" min={moved || 0} step="any" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} aria-label={`Quantity ${i + 1}`} />{p && <span className="muted small"> {p.unit}</span>}</td>
                     <td className="num"><input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} aria-label={`Rate ${i + 1}`} /></td>
                     <td>
                       <select value={l.taxRate} onChange={(e) => set(i, { taxRate: e.target.value })} aria-label={`GST ${i + 1}`} style={{ minWidth: 0, width: 80 }}>
@@ -228,7 +237,7 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
                       </select>
                     </td>
                     <td className="num">{rupee(amount)}</td>
-                    <td>{effective.length > 1 && <button type="button" className="icon-btn" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(effective.filter((_, j) => j !== i))}>×</button>}</td>
+                    <td>{effective.length > 1 && !moved && <button type="button" className="icon-btn" aria-label={`Remove line ${i + 1}`} onClick={() => setLines(effective.filter((_, j) => j !== i))}>×</button>}</td>
                   </tr>
                 );
               })}
@@ -240,12 +249,17 @@ function OrderForm({ kind, order, productId, onClose, onSaved }: { kind: TradeKi
           </div>
         </div>
         {lineErrors.length > 0 && <div className="note bad">{lineErrors.map(([k, m]) => <div key={k}>{lineLabel(k)}: {m[0]}</div>)}</div>}
-        {overLimit && <p className="note">Over the {money(settings.data!.approvalLimit)} approval limit: a manager or admin must approve it before the goods can be received.</p>}
-        <Field label="Notes (optional)" error={fe.notes}><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        {change && fe.lines && <div className="note bad">{fe.lines.map((m) => <div key={m}>{m}</div>)}</div>}
+        {change && <p className="muted small">Was {money(order!.total)}, now {rupee(totals.total)}.</p>}
+        {reapproval && <p className="note">Over the {money(settings.data!.approvalLimit)} approval limit and bigger than before: a manager or admin must approve the change before more goods can be received.</p>}
+        {!change && overLimit && <p className="note">Over the {money(settings.data!.approvalLimit)} approval limit: a manager or admin must approve it before the goods can be received.</p>}
+        {change
+          ? <Field label="Why is it changing? *" hint="Kept in the order's history, e.g. customer called for 10 more helmets" error={fe.reason}><input value={reason} onChange={(e) => setReason(e.target.value)} required maxLength={1000} /></Field>
+          : <Field label="Notes (optional)" error={fe.notes}><textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>}
         <ErrorNote error={general} />
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : order ? 'Save changes' : kind === 'SALE' ? 'Save quote' : 'Save draft'}</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : change ? (reapproval ? 'Send change for approval' : 'Save change') : order ? 'Save changes' : kind === 'SALE' ? 'Save quote' : 'Save draft'}</button>
         </div>
       </form>
     </Modal>
@@ -276,7 +290,7 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
   const { id } = useParams();
   const { can } = useSession();
   const o = useLoad((a) => a.order(kind, id!), [kind, id]);
-  const [open, setOpen] = useState<'' | 'edit' | 'goods' | 'doc' | 'pay' | 'approve' | 'reject' | 'cancel' | 'submit' | 'confirm'>('');
+  const [open, setOpen] = useState<'' | 'edit' | 'change' | 'goods' | 'doc' | 'pay' | 'approve' | 'reject' | 'cancel' | 'submit' | 'confirm'>('');
   const done = () => { setOpen(''); o.reload(); };
   const back = <Link className="link small" to={w.path}>← All {kind === 'SALE' ? 'sales orders' : 'purchase orders'}</Link>;
   if (o.error && !o.data) return <>{back}<ErrorNote error={o.error} /></>;
@@ -293,6 +307,7 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
   const btn = (label: string, to: typeof open, primary = true) => <button type="button" className={primary ? 'btn primary' : 'btn'} onClick={() => setOpen(to)}>{label}</button>;
   const s = ord.status;
   if (s === 'DRAFT') next = <>{ord.needsApproval ? 'Over the approval limit: send it to a manager or admin.' : 'Within the approval limit: approving sends it straight to “to receive”.'} {btn(ord.needsApproval ? 'Send for approval' : 'Approve order', 'submit')}</>;
+  else if (s === 'PENDING_APPROVAL' && ord.changePending) next = can.manageTrade ? <>This order was changed and is now over the approval limit. Approve the change, or reject it to put the items back. {btn('Approve change', 'approve')} {btn('Reject change', 'reject', false)}</> : <>The change is waiting for a manager or admin to approve it.</>;
   else if (s === 'PENDING_APPROVAL') next = can.manageTrade ? <>This order needs your approval. {btn('Approve', 'approve')} {btn('Reject', 'reject', false)}</> : <>Waiting for a manager or admin to approve it.</>;
   else if (s === 'REJECTED') next = <>Rejected. Change it and send it again. {btn('Edit order', 'edit')}</>;
   else if (s === 'QUOTE') next = <>When the customer accepts, confirm the order. {btn('Confirm order', 'confirm')}</>;
@@ -309,6 +324,7 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
       <PageHeader title={`${w.Order} ${ord.number}`} sub={<>{ord.party.name} · {fmtDate(ord.orderDate)} · {kind === 'PURCHASE' ? 'into' : 'from'} {ord.warehouse.name}</>}>
         <StageBadge o={ord} />
         {(s === 'DRAFT' || s === 'QUOTE' || s === 'REJECTED') && btn('Edit', 'edit', false)}
+        {!ord.document && (kind === 'PURCHASE' ? ['APPROVED', 'PARTIALLY_RECEIVED', 'RECEIVED'] : ['CONFIRMED', 'PARTIALLY_DELIVERED', 'DELIVERED']).includes(s) && btn('Change order', 'change', false)}
         {kind === 'SALE' && ord.document && <Link className="btn" to={`${w.path}/${ord.id}/invoice`}>Print invoice</Link>}
         {can.manageTrade && !anyDone && s !== 'CANCELLED' && s !== 'CLOSED' && btn('Cancel order', 'cancel', false)}
       </PageHeader>
@@ -380,6 +396,7 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
       </div>
 
       {open === 'edit' && <OrderForm kind={kind} order={ord} onClose={() => setOpen('')} onSaved={done} />}
+      {open === 'change' && <OrderForm kind={kind} order={ord} change onClose={() => setOpen('')} onSaved={done} />}
       {open === 'goods' && goodsLeft && <GoodsForm kind={kind} order={ord} onClose={() => setOpen('')} onSaved={done} />}
       {open === 'doc' && <DocForm kind={kind} order={ord} onClose={() => setOpen('')} onSaved={done} />}
       {open === 'pay' && <PaymentForm kind={kind} order={ord} due={due} onClose={() => setOpen('')} onSaved={done} />}
@@ -394,8 +411,12 @@ function ActionForm({ kind, order, action, onClose, onSaved }: { kind: TradeKind
   const [note, setNote] = useState('');
   const text = {
     submit: [order.needsApproval ? 'Send for approval' : 'Approve order', order.needsApproval ? `The total ${money(order.total)} is over the approval limit, so a manager or admin will be asked to approve it.` : `The total ${money(order.total)} is within the approval limit, so it is approved now and ready to receive.`, order.needsApproval ? 'Send' : 'Approve'],
-    approve: ['Approve order', `Approve ${order.number} for ${money(order.total)} from ${order.party.name}? The goods can then be received.`, 'Approve'],
-    reject: ['Reject order', 'Say why, so the person who raised it can fix it and send it again.', 'Reject'],
+    approve: order.changePending
+      ? ['Approve change', `Approve the change to ${order.number}? It is now ${money(order.total)}; the last entry in History shows what changed.`, 'Approve change']
+      : ['Approve order', `Approve ${order.number} for ${money(order.total)} from ${order.party.name}? The goods can then be received.`, 'Approve'],
+    reject: order.changePending
+      ? ['Reject change', 'The items go back to how they were before the change. Say why.', 'Reject change']
+      : ['Reject order', 'Say why, so the person who raised it can fix it and send it again.', 'Reject'],
     cancel: ['Cancel order', 'No goods have moved yet. Cancelling can’t be undone.', 'Cancel order'],
     confirm: ['Confirm order', `The customer accepted the quote for ${money(order.total)}. The goods can then be delivered.`, 'Confirm'],
   }[action];
