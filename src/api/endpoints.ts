@@ -61,13 +61,30 @@ export const endpoints = (c: ApiClient) => ({
   createParty: (k: TradeKind, b: PartyInput) => c.post<Party>(partyPath(k), b),
   updateParty: (k: TradeKind, id: string, b: Partial<PartyInput>) => c.patch<Party>(`${partyPath(k)}/${id}`, b),
   orders: (k: TradeKind, q: Paging & { status?: OrderStatus; partyId?: string; productId?: string; search?: string } = {}) =>
-    c.get<Page<Order>>(orderPath(k), q),
-  order: (k: TradeKind, id: string) => c.get<Order>(`${orderPath(k)}/${id}`),
-  createOrder: (k: TradeKind, b: OrderInput) => c.post<Order>(orderPath(k), b),
-  updateOrder: (k: TradeKind, id: string, b: Partial<OrderInput>) => c.patch<Order>(`${orderPath(k)}/${id}`, b),
-  /** submit, approve, reject, confirm, receive, deliver, bill, invoice, payments or cancel. */
-  orderAction: (k: TradeKind, id: string, action: string, b: object = {}) => c.post<Order>(`${orderPath(k)}/${id}/${action}`, b),
+    c.get<Page<Order>>(orderPath(k), q).then((p) => ({ ...p, items: p.items.map(fillOrder) })),
+  order: (k: TradeKind, id: string) => c.get<Order>(`${orderPath(k)}/${id}`).then(fillOrder),
+  createOrder: (k: TradeKind, b: OrderInput) => c.post<Order>(orderPath(k), b).then(fillOrder),
+  updateOrder: (k: TradeKind, id: string, b: Partial<OrderInput>) => c.patch<Order>(`${orderPath(k)}/${id}`, b).then(fillOrder),
+  /** submit, approve, reject, confirm, receive, deliver, bill, invoice, payments, cancel or change. */
+  orderAction: (k: TradeKind, id: string, action: string, b: object = {}) => c.post<Order>(`${orderPath(k)}/${id}/${action}`, b).then(fillOrder),
 });
+
+/**
+ * Fields the backend may not send yet get safe defaults, so a page never breaks on an older server:
+ * where goods moved (sources), a pending change, payments and history.
+ */
+function fillOrder(o: Order): Order {
+  return {
+    ...o,
+    lines: (o.lines ?? []).map((l) => ({ ...l, done: l.done ?? '0', sources: l.sources ?? [] })),
+    changePending: o.changePending ?? false,
+    needsApproval: o.needsApproval ?? false,
+    document: o.document ?? null,
+    payments: o.payments ?? [],
+    paid: o.paid ?? '0.00',
+    history: o.history ?? [],
+  };
+}
 
 const partyPath = (k: TradeKind) => (k === 'PURCHASE' ? '/purchase/vendors' : '/sales/customers');
 const orderPath = (k: TradeKind) => (k === 'PURCHASE' ? '/purchase/orders' : '/sales/orders');

@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
-import { HashRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { HashRouter, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { backendLabel } from './api/client';
 import { Card } from './components/ui';
 import { SessionProvider, useSession } from './session';
@@ -33,6 +34,7 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
 
 function Shell() {
   const { user, company, backend, logout, toasts, can } = useSession();
+  const here = useLocation().pathname;
   if (!user) return <><Login /><Toasts toasts={toasts} /></>;
 
   const has: Record<Need, boolean> = {
@@ -92,6 +94,7 @@ function Shell() {
           <button type="button" className="btn sm" onClick={logout}>Sign out</button>
         </header>
         <main className="content">
+          <ErrorBoundary resetKey={here}>
           <Routes>
             <Route path="/" element={can.platformOwner ? <Navigate to="/companies" replace /> : can.module.inventory ? <Dashboard /> : <NoModules />} />
             <Route path="/companies" element={guard(can.platformOwner, <Companies />)} />
@@ -111,6 +114,7 @@ function Shell() {
             <Route path="/planned/:key" element={<Planned />} />
             <Route path="*" element={<Navigate to="/" />} />
           </Routes>
+          </ErrorBoundary>
         </main>
       </div>
       <Toasts toasts={toasts} />
