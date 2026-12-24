@@ -457,7 +457,15 @@ function expandOrder(db: WithTrade, t: TradeDb, o: DbOrder): Order {
     const lt = taxOf(amount, l.taxRate);
     sub += amount;
     tax += lt;
-    return { id: l.id, product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit }, quantity: l.quantity, unitPrice: rupees(paise(l.unitPrice)), taxRate: l.taxRate, done: l.done, amount: rupees(amount), tax: rupees(lt) };
+    // The order's stock movements say which warehouse each item really went through (deliveries can be split).
+    const by = new Map<string, number>();
+    for (const m of db.movements) {
+      if (m.companyId !== o.companyId || m.reference !== o.number || m.productId !== l.productId) continue;
+      const wid = o.kind === 'PURCHASE' ? (m.type === 'RECEIPT' ? m.toWarehouseId : null) : (m.type === 'ISSUE' ? m.fromWarehouseId : null);
+      if (wid) by.set(wid, (by.get(wid) ?? 0) + toMilli(m.quantity));
+    }
+    const sources = [...by].map(([wid, q]) => { const x = db.warehouses.find((y) => y.id === wid)!; return { warehouse: { id: x.id, code: x.code, name: x.name }, quantity: fromMilli(q) }; });
+    return { id: l.id, product: { id: p.id, sku: p.sku, name: p.name, unit: p.unit }, quantity: l.quantity, unitPrice: rupees(paise(l.unitPrice)), taxRate: l.taxRate, done: l.done, amount: rupees(amount), tax: rupees(lt), sources };
   });
   let document: Order['document'] = null;
   if (o.document) {

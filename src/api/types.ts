@@ -269,6 +269,8 @@ export interface OrderLine {
   done: string;
   amount: string;
   tax: string;
+  /** Where the goods actually came in to (purchase) or went out from (sales), from the order's stock movements. */
+  sources: { warehouse: WarehouseRef; quantity: string }[];
 }
 
 /** The vendor's bill (purchase) or our tax invoice (sales). It covers the goods received or delivered. */

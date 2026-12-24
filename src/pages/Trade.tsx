@@ -332,7 +332,8 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
               <tbody>
                 {ord.lines.map((l) => (
                   <tr key={l.id}>
-                    <td><ProductLink p={l.product} /></td>
+                    <td><ProductLink p={l.product} />
+                      {l.sources.some((x) => x.warehouse.id !== ord.warehouse.id) && <div className="muted small">{kind === 'PURCHASE' ? 'into' : 'from'} {l.sources.map((x) => `${x.warehouse.code} (${qty(x.quantity)})`).join(', ')}</div>}</td>
                     <td className="num">{qty(l.quantity)} {l.product.unit}</td>
                     <td className="num"><span className={Number(l.done) >= Number(l.quantity) ? 'text-good' : Number(l.done) > 0 ? 'text-warn' : 'muted'}>{qty(l.done)}</span></td>
                     <td className="num">{money(l.unitPrice)}</td>
@@ -579,6 +580,7 @@ export function InvoicePrint() {
     return { l, taxable, tax: Math.round(taxable * Number(l.taxRate)) / 100 };
   });
   const intra = ord.taxSplit === 'INTRA';
+  const shippedFrom = [...new Set(rows.flatMap(({ l }) => l.sources.map((x) => x.warehouse.name)))];
   return (
     <>
       <div className="row between no-print">
@@ -592,14 +594,15 @@ export function InvoicePrint() {
         </header>
         <section className="grid-2">
           <div><div className="muted small">Bill to</div><strong>{ord.party.name}</strong><div>{ord.party.gstin ? `GSTIN ${ord.party.gstin}` : 'Unregistered'}</div><div>{ord.party.state}</div></div>
-          <div><div className="muted small">Place of supply</div><div>{ord.party.state}</div><div className="muted small">Shipped from {ord.warehouse.name}</div></div>
+          <div><div className="muted small">Place of supply</div><div>{ord.party.state}</div><div className="muted small">Shipped from {shippedFrom.length ? shippedFrom.join(', ') : ord.warehouse.name}</div></div>
         </section>
         <table>
           <thead><tr><th>#</th><th>Item</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Taxable value</th><th className="num">GST</th>{intra ? <><th className="num">CGST</th><th className="num">SGST</th></> : <th className="num">IGST</th>}<th className="num">Total</th></tr></thead>
           <tbody>
             {rows.map(({ l, taxable, tax }, i) => (
               <tr key={l.id}>
-                <td>{i + 1}</td><td>{l.product.name} <span className="muted small mono">{l.product.sku}</span></td>
+                <td>{i + 1}</td><td>{l.product.name} <span className="muted small mono">{l.product.sku}</span>
+                  {shippedFrom.length > 1 && <div className="muted small">from {l.sources.map((s) => (l.sources.length > 1 ? `${s.warehouse.name} (${qty(s.quantity)})` : s.warehouse.name)).join(', ')}</div>}</td>
                 <td className="num">{qty(l.done)} {l.product.unit}</td><td className="num">{money(l.unitPrice)}</td><td className="num">{rupee(taxable)}</td><td className="num">{l.taxRate}%</td>
                 {intra ? <><td className="num">{rupee(tax / 2)}</td><td className="num">{rupee(tax / 2)}</td></> : <td className="num">{rupee(tax)}</td>}
                 <td className="num">{rupee(taxable + tax)}</td>

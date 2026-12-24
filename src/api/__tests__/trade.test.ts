@@ -151,5 +151,6 @@ describe('purchase and sales (demo)', () => {
     expect(done.status).toBe('DELIVERED');
     expect(done.history.map((h) => h.action)).toContain('Goods delivered: HELMET-Y 20 pcs from East Depot');
     expect(await onHand(admin, 'HELMET-Y', 'EAST')).toBe('80');
+    expect(done.lines[0].sources).toEqual([{ warehouse: { id: east.id, code: 'EAST', name: 'East Depot' }, quantity: '20' }]);
   });
 });
