@@ -350,6 +350,8 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
       if (!allowed.includes(o.status)) throw conflict(kind === 'PURCHASE' ? 'Only an approved order can be received' : 'Only a confirmed order can be delivered');
       const v = new V(body);
       const n = v.str('note', { max: 1000, optional: true, nullable: true });
+      // Goods can come in to, or go out of, another warehouse than the order's (e.g. stock sits in EAST).
+      const whId = v.uuid('warehouseId', true);
       const raw = body.lines;
       if (!Array.isArray(raw) || !raw.length) v.errors.lines = ['Enter a quantity for at least one item'];
       const picks = (Array.isArray(raw) ? raw : []).map((r, i) => {
@@ -360,6 +362,9 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
         return { lineId: lineId!, quantity: quantity! };
       });
       v.done();
+      const wh = db.warehouses.find((x) => x.id === (whId ?? o.warehouseId) && x.companyId === cid);
+      if (!wh) throw badRequest('Validation failed', { warehouseId: ['Warehouse not found'] });
+      if (!wh.isActive) throw badRequest('Validation failed', { warehouseId: ['That warehouse is deactivated'] });
       for (const p of picks) {
         const l = o.lines.find((x) => x.id === p.lineId);
         if (!l) throw notFound('Order line not found');
@@ -368,11 +373,19 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
         if (toMilli(p.quantity) > left) throw badRequest(`${product.sku}: only ${fromMilli(left)} ${product.unit} left to ${kind === 'PURCHASE' ? 'receive' : 'deliver'}`);
         try {
           move(db, cid, me.id, kind === 'PURCHASE'
-            ? { type: 'RECEIPT', productId: l.productId, warehouseId: o.warehouseId, quantity: p.quantity, reference: o.number, note: `Received from ${e.party.name}` }
-            : { type: 'ISSUE', productId: l.productId, warehouseId: o.warehouseId, quantity: p.quantity, reference: o.number, note: `Delivered to ${e.party.name}` });
+            ? { type: 'RECEIPT', productId: l.productId, warehouseId: wh.id, quantity: p.quantity, reference: o.number, note: `Received from ${e.party.name}` }
+            : { type: 'ISSUE', productId: l.productId, warehouseId: wh.id, quantity: p.quantity, reference: o.number, note: `Delivered to ${e.party.name}` });
         } catch (err) {
-          const d = (err as { details?: { available?: string } }).details;
-          if (d?.available !== undefined) throw new HttpError(409, 'INSUFFICIENT_STOCK', `Not enough ${product.sku} in ${e.warehouse.name}: ${d.available} ${product.unit} available`, d);
+          const d = (err as { details?: { available?: string; requested?: string } }).details;
+          if (d?.available !== undefined) {
+            // Say where the item is instead, so the user knows what to do.
+            const elsewhere = db.warehouses
+              .filter((w) => w.companyId === cid && w.isActive && w.id !== wh.id && (db.stock[`${product.id}:${w.id}`]?.q ?? 0) > 0)
+              .map((w) => `${fromMilli(db.stock[`${product.id}:${w.id}`].q)} ${product.unit} in ${w.name}`);
+            throw new HttpError(409, 'INSUFFICIENT_STOCK',
+              `Not enough ${product.sku} in ${wh.name}: ${d.available} ${product.unit} available, ${d.requested} requested.` +
+              (elsewhere.length ? ` There is ${elsewhere.join(', ')}: deliver from there, or transfer it first.` : ''), d);
+          }
           throw err;
         }
         l.done = norm(fromMilli(toMilli(l.done) + toMilli(p.quantity)));
@@ -380,7 +393,8 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
       const all = o.lines.every((l) => toMilli(l.done) >= toMilli(l.quantity));
       o.status = kind === 'PURCHASE' ? (all ? 'RECEIVED' : 'PARTIALLY_RECEIVED') : (all ? 'DELIVERED' : 'PARTIALLY_DELIVERED');
       const what = picks.map((p) => { const l = o.lines.find((x) => x.id === p.lineId)!; const pr = db.products.find((x) => x.id === l.productId)!; return `${pr.sku} ${p.quantity} ${pr.unit}`; }).join(', ');
-      log(o, kind === 'PURCHASE' ? `Goods received: ${what}` : `Goods delivered: ${what}`, n || null);
+      const where = wh.id !== o.warehouseId ? (kind === 'PURCHASE' ? ` into ${wh.name}` : ` from ${wh.name}`) : '';
+      log(o, kind === 'PURCHASE' ? `Goods received: ${what}${where}` : `Goods delivered: ${what}${where}`, n || null);
       return ok(expand(o));
     }
     case 'PURCHASE:bill':

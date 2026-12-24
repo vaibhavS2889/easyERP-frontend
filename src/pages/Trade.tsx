@@ -423,32 +423,55 @@ function ActionForm({ kind, order, action, onClose, onSaved }: { kind: TradeKind
 
 function GoodsForm({ kind, order, onClose, onSaved }: { kind: TradeKind; order: Order; onClose: () => void; onSaved: () => void }) {
   const w = WORDS[kind];
+  const sale = kind === 'SALE';
   const { api, notify } = useSession();
   const open = order.lines.filter((l) => Number(l.done) < Number(l.quantity));
   const left = (l: OrderLine) => String(Math.round((Number(l.quantity) - Number(l.done)) * 1000) / 1000);
   const [q, setQ] = useState<Record<string, string>>(Object.fromEntries(open.map((l) => [l.id, left(l)])));
   const [note, setNote] = useState('');
-  const stock = useLoad((a) => (kind === 'SALE' ? all<StockRow>((p) => a.stock({ ...p, warehouseId: order.warehouse.id })) : Promise.resolve([])), [kind, order.warehouse.id]);
-  const onHand = (pid: string) => Number(stock.data?.find((s) => s.product.id === pid)?.quantity ?? 0);
+  const [whId, setWhId] = useState(order.warehouse.id);
+  const cat = useCatalog();
+  // Stock of this order's items in every warehouse, so a sale can be sent from wherever the goods are.
+  const stock = useLoad((a) => (sale ? all<StockRow>((p) => a.stock(p)) : Promise.resolve([] as StockRow[])), [sale]);
+  const onHand = (pid: string, wid: string) => Number(stock.data?.find((s) => s.product.id === pid && s.warehouse.id === wid)?.quantity ?? 0);
+  const warehouses = (cat.data?.warehouses ?? []).filter((x) => x.isActive || x.id === order.warehouse.id);
+  const whName = (id: string) => warehouses.find((x) => x.id === id)?.name ?? order.warehouse.name;
+  const elsewhere = (pid: string) => warehouses.filter((x) => x.id !== whId && onHand(pid, x.id) > 0).map((x) => `${qty(onHand(pid, x.id))} in ${x.code}`);
+  const shortLines = sale && stock.data ? open.filter((l) => Number(q[l.id] || 0) > onHand(l.product.id, whId)) : [];
+  // A warehouse that has everything this delivery needs, to suggest when the chosen one doesn't.
+  const better = shortLines.length ? warehouses.find((x) => x.id !== whId && open.every((l) => Number(q[l.id] || 0) <= onHand(l.product.id, x.id))) : undefined;
   const { busy, submit, general, fieldErrors: fe } = useSubmit(() => api.orderAction(kind, order.id, w.goods, {
     lines: open.filter((l) => Number(q[l.id]) > 0).map((l) => ({ lineId: l.id, quantity: q[l.id] })), note: note.trim() || null,
+    ...(whId !== order.warehouse.id ? { warehouseId: whId } : {}),
   }), (o) => { notify(`${o.number}: goods ${w.goodsPast}. Stock updated.`); onSaved(); });
   return (
     <Modal title={`${w.Goods}: ${order.number}`} onClose={onClose} wide>
       <form onSubmit={submit}>
-        <p className="muted">{kind === 'PURCHASE' ? `Enter what actually arrived at ${order.warehouse.name}. Each item is added to stock as “Goods in”, with ${order.number} as the reference.` : `Enter what is leaving ${order.warehouse.name}. Each item is taken out of stock as “Goods out”, with ${order.number} as the reference.`}</p>
+        <div className="row gap wrap" style={{ alignItems: 'flex-end' }}>
+          <Field label={sale ? 'Send from warehouse' : 'Receive into warehouse'} hint={whId !== order.warehouse.id ? `The order says ${order.warehouse.name}` : undefined} error={fe.warehouseId}>
+            <select value={whId} onChange={(e) => setWhId(e.target.value)} style={{ minWidth: 240 }}>
+              {warehouses.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+            </select>
+          </Field>
+          <p className="muted" style={{ flex: 1, minWidth: 240 }}>
+            {sale ? `Each item is taken out of ${whName(whId)} as “Goods out”, with ${order.number} as the reference.` : `Each item is added to ${whName(whId)} as “Goods in”, with ${order.number} as the reference.`}
+          </p>
+        </div>
         <div className="table-scroll">
           <table>
-            <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Already {w.goodsPast}</th>{kind === 'SALE' && <th className="num">In stock</th>}<th className="num">{kind === 'PURCHASE' ? 'Arrived now' : 'Sending now'}</th></tr></thead>
+            <thead><tr><th>Item</th><th className="num">Ordered</th><th className="num">Already {w.goodsPast}</th>{sale && <th className="num">In {warehouses.find((x) => x.id === whId)?.code ?? 'stock'}</th>}<th className="num">{sale ? 'Sending now' : 'Arrived now'}</th></tr></thead>
             <tbody>
               {open.map((l) => {
-                const short = kind === 'SALE' && stock.data && Number(q[l.id] || 0) > onHand(l.product.id);
+                const short = shortLines.includes(l);
+                const other = sale && stock.data ? elsewhere(l.product.id) : [];
                 return (
                   <tr key={l.id}>
-                    <td><strong className="mono">{l.product.sku}</strong> <span className="muted small">{l.product.name}</span></td>
+                    <td><strong className="mono">{l.product.sku}</strong> <span className="muted small">{l.product.name}</span>
+                      {short && <div className="small text-bad">Only {qty(onHand(l.product.id, whId))} {l.product.unit} here{other.length ? `; ${other.join(', ')}` : '; none in any other warehouse'}</div>}
+                    </td>
                     <td className="num">{qty(l.quantity)} {l.product.unit}</td>
                     <td className="num">{qty(l.done)}</td>
-                    {kind === 'SALE' && <td className={`num ${short ? 'text-bad' : ''}`}>{stock.data ? qty(onHand(l.product.id)) : '…'}</td>}
+                    {sale && <td className={`num ${short ? 'text-bad' : ''}`}>{stock.data ? qty(onHand(l.product.id, whId)) : '…'}</td>}
                     <td className="num"><input type="number" min="0" step="any" max={left(l)} value={q[l.id]} onChange={(e) => setQ({ ...q, [l.id]: e.target.value })} aria-label={`${l.product.sku} quantity`} style={{ width: 110, textAlign: 'right' }} /></td>
                   </tr>
                 );
@@ -456,12 +479,23 @@ function GoodsForm({ kind, order, onClose, onSaved }: { kind: TradeKind; order: 
             </tbody>
           </table>
         </div>
-        <Field label="Note (optional)" hint={kind === 'PURCHASE' ? 'e.g. delivery challan number, damaged cartons' : 'e.g. vehicle number, delivery challan'} error={fe.note}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-        {Object.keys(fe).length > 0 && !fe.note && <div className="note bad">{Object.values(fe)[0][0]}</div>}
+        {shortLines.length > 0 && (
+          <div className="note bad">
+            Not enough stock in {whName(whId)} for {shortLines.map((l) => l.product.sku).join(', ')}.{' '}
+            {better
+              ? <>{better.name} has everything: <button type="button" className="btn sm" onClick={() => setWhId(better.id)}>Send from {better.code}</button></>
+              : open.some((l) => !shortLines.includes(l) && Number(q[l.id] || 0) > 0)
+                ? <>Send the rest now and deliver {shortLines.map((l) => l.product.sku).join(', ')} later, from another warehouse or after a transfer:{' '}
+                  <button type="button" className="btn sm" onClick={() => setQ({ ...q, ...Object.fromEntries(shortLines.map((l) => [l.id, '0'])) })}>Leave {shortLines.length === 1 ? shortLines[0].product.sku : 'those items'} for later</button></>
+                : 'Pick another warehouse above, lower the quantity, or move stock here with a transfer first.'}
+          </div>
+        )}
+        <Field label="Note (optional)" hint={sale ? 'e.g. vehicle number, delivery challan' : 'e.g. delivery challan number, damaged cartons'} error={fe.note}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        {Object.keys(fe).length > 0 && !fe.note && !fe.warehouseId && <div className="note bad">{Object.values(fe)[0][0]}</div>}
         <ErrorNote error={general} />
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : kind === 'PURCHASE' ? 'Receive into stock' : 'Deliver from stock'}</button>
+          <button className="btn primary" disabled={busy || shortLines.length > 0}>{busy ? 'Saving…' : sale ? 'Deliver from stock' : 'Receive into stock'}</button>
         </div>
       </form>
     </Modal>

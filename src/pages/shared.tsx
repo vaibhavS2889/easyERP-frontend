@@ -22,7 +22,9 @@ export function MovementReason({ m }: { m: { reference: string | null; note: str
   const area = ref && /^PO-\d+$/.test(ref) && can.module.purchase ? 'purchase' : ref && /^SO-\d+$/.test(ref) && can.module.sales ? 'sales' : null;
   const refEl = ref ? (area ? <Link className="link" to={`/${area}?search=${encodeURIComponent(ref)}`} onClick={(e) => e.stopPropagation()}>{ref}</Link> : <span>{ref}</span>) : null;
   if (!refEl && !m.note) return null;
-  return <span>{m.note}{m.note && refEl ? ' · ' : ''}{refEl}</span>;
+  // Don't repeat a note that only says the same as the reference.
+  const note = m.note && m.note.trim().toLowerCase() !== ref?.trim().toLowerCase() ? m.note : null;
+  return <span>{note}{note && refEl ? ' · ' : ''}{refEl}</span>;
 }
 
 /** "+10 into MAIN", "−2 from EAST", "5 MAIN → EAST". */

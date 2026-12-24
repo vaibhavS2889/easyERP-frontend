@@ -124,7 +124,7 @@ describe('purchase and sales (demo)', () => {
     const helmets = confirmed.lines.find((l) => l.product.sku === 'HELMET-Y')!;
     const gloves = confirmed.lines.find((l) => l.product.sku === 'GLOVE-L')!;
     const short = await failure(emp.orderAction('SALE', quote.id, 'deliver', { lines: [{ lineId: gloves.id, quantity: '50' }, { lineId: helmets.id, quantity: '20' }] }));
-    expect([short.status, short.message]).toEqual([409, 'Not enough HELMET-Y in Main Warehouse: 0 pcs available']);
+    expect([short.status, short.message]).toEqual([409, 'Not enough HELMET-Y in Main Warehouse: 0 pcs available, 20 requested.']);
     expect(await onHand(admin, 'GLOVE-L')).toBe('78'); // the failed request changed nothing
     const part = await emp.orderAction('SALE', quote.id, 'deliver', { lines: [{ lineId: gloves.id, quantity: '50' }] });
     expect(part.status).toBe('PARTIALLY_DELIVERED');
@@ -133,5 +133,23 @@ describe('purchase and sales (demo)', () => {
     const inv = await admin.orderAction('SALE', quote.id, 'invoice', { date: '2026-12-23' });
     // 50 × ₹3.00 = ₹150 + 12% GST.
     expect(inv.document).toMatchObject({ number: 'INV-0001', subtotal: '150.00', tax: '18.00', total: '168.00' });
+  });
+
+  it('says where a short item is, and can deliver from another warehouse', async () => {
+    const east = (await admin.warehouses({ search: 'EAST' })).items[0];
+    const main = (await admin.warehouses({ search: 'MAIN' })).items[0];
+    const helmet = (await admin.products({ search: 'HELMET-Y' })).items[0];
+    await admin.createMovement({ type: 'RECEIPT', productId: helmet.id, warehouseId: east.id, quantity: '100', reference: 'Stock Movement Request', note: 'Stock Movement Request' });
+    const customer = (await admin.parties('SALE')).items.find((p) => p.name === 'Kumar Builders')!;
+    const so = await emp.createOrder('SALE', { partyId: customer.id, warehouseId: main.id, orderDate: '2026-12-24', lines: [{ productId: helmet.id, quantity: '20', unitPrice: '7.50', taxRate: '18' }] });
+    await emp.orderAction('SALE', so.id, 'confirm');
+    const line = so.lines[0];
+    const short = await failure(emp.orderAction('SALE', so.id, 'deliver', { lines: [{ lineId: line.id, quantity: '20' }] }));
+    expect(short.message).toBe('Not enough HELMET-Y in Main Warehouse: 0 pcs available, 20 requested. There is 100 pcs in East Depot: deliver from there, or transfer it first.');
+    expect(short.friendly).toBe(short.message);
+    const done = await emp.orderAction('SALE', so.id, 'deliver', { warehouseId: east.id, lines: [{ lineId: line.id, quantity: '20' }] });
+    expect(done.status).toBe('DELIVERED');
+    expect(done.history.map((h) => h.action)).toContain('Goods delivered: HELMET-Y 20 pcs from East Depot');
+    expect(await onHand(admin, 'HELMET-Y', 'EAST')).toBe('80');
   });
 });

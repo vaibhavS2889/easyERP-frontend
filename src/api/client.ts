@@ -22,6 +22,8 @@ export class ApiError extends Error {
   get friendly(): string {
     if (this.code === 'INSUFFICIENT_STOCK') {
       const d = this.details as { available?: string; requested?: string } | undefined;
+      // A server message that names the item and warehouse beats the generic one.
+      if (this.message && this.message !== 'Insufficient stock') return this.message;
       return `Not enough stock: ${d?.available ?? '0'} available, ${d?.requested ?? '?'} requested.`;
     }
     const first = Object.entries(this.fieldErrors)[0];
