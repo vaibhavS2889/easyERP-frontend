@@ -11,13 +11,14 @@ import Login from './pages/Login';
 import Movements from './pages/Movements';
 import Planned, { PLANNED } from './pages/Planned';
 import TradeList, { InvoicePrint, OrderDetail } from './pages/Trade';
+import ProductionPage, { WorkOrderDetail } from './pages/Production';
 import Products, { ProductDetail } from './pages/Products';
 import Profile from './pages/Profile';
 import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
 
-type Need = 'company' | 'owner' | 'inventory' | 'purchase' | 'sales' | 'viewUsers' | 'manageCompany';
+type Need = 'company' | 'owner' | 'inventory' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany';
 const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
   { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
   { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
@@ -27,6 +28,7 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
   { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory', need: 'inventory' },
   { path: '/purchase', label: 'Purchase', icon: '↙', group: 'Buy & sell', need: 'purchase' },
   { path: '/sales', label: 'Sales', icon: '↗', group: 'Buy & sell', need: 'sales' },
+  { path: '/production', label: 'Production', icon: '⚒', group: 'Make', need: 'production' },
   { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
   { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
   { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
@@ -43,6 +45,7 @@ function Shell() {
     inventory: can.module.inventory,
     purchase: can.module.purchase,
     sales: can.module.sales,
+    production: can.module.production,
     viewUsers: can.viewUsers,
     manageCompany: can.manageCompany,
   };
@@ -108,6 +111,8 @@ function Shell() {
             <Route path="/sales" element={trade('sales', <TradeList key="s" kind="SALE" />)} />
             <Route path="/sales/:id" element={trade('sales', <OrderDetail key="s" kind="SALE" />)} />
             <Route path="/sales/:id/invoice" element={trade('sales', <InvoicePrint />)} />
+            <Route path="/production" element={can.module.production ? <ProductionPage /> : <Navigate to="/" replace />} />
+            <Route path="/production/:id" element={can.module.production ? <WorkOrderDetail /> : <Navigate to="/" replace />} />
             <Route path="/users" element={guard(can.viewUsers, <Users />)} />
             <Route path="/company" element={guard(can.manageCompany, <CompanySettingsPage />)} />
             <Route path="/profile" element={<Profile />} />

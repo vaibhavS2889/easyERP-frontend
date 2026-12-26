@@ -317,3 +317,12 @@ td .badge + .badge { margin-left: 4px; }
   .content { padding: 0; }
   .invoice { border: none; padding: 0; max-width: none; }
 }
+
+/* production */
+.meter { display: flex; height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden; min-width: 80px; margin-top: 4px; }
+.meter > span { display: block; height: 100%; background: var(--good); }
+.meter > span.pending { background: #f2a600; }
+.op-chain { display: flex; flex-wrap: wrap; gap: 4px; }
+.op-chain .op { font-size: 11px; padding: 2px 7px; border-radius: 4px; background: #f0f2f5; white-space: nowrap; }
+.op-chain .op.outside { background: none; border: 1px dashed #b6c2d1; }
+.lines input:not([type]) { width: 100%; min-width: 140px; }

@@ -83,3 +83,24 @@ Purchase and Sales work end to end on the in-browser demo data only. They are co
 - `GET/PATCH /trade/settings`: the purchase approval limit and the company's GST state
 
 Receiving and delivering post ordinary stock movements (Receipt / Issue) with the order number as the reference. Tests: `src/api/__tests__/trade.test.ts`.
+
+## Production (prototype)
+
+Production also runs on the in-browser demo data only. It is a company module (`production`, needing `inventory`); the Demo Company has it, with sample data for an auto-parts maker that presses steel (kg) into parts (pcs). The flow:
+
+1. **Bill of materials** per part: raw material per piece, expected scrap, the steps (OP10, OP20, …; a step can be outside job work, e.g. plating) and the stores (raw material, finished goods, rejects). One active BOM per part.
+2. **Work order**: make N pieces, by hand or with "Make with work orders" on a confirmed sales order (it covers what the order still needs, after stock and earlier work orders). Draft → released.
+3. **Issue material** out of the raw-material store (Goods out, reference WO-…). Unused material can be returned.
+4. **Steps**: each step logs good and rejected pieces and can only work on what the step before passed on. Outside steps are sent to the job worker with a challan and logged when they come back.
+5. **Production entry**: good parts into the finished-goods store; rejects and scrap into the reject store (Goods in). If the company switches approval on (Production → Settings), an employee's entry waits for a manager or admin.
+6. **Completed** when every piece is good or rejected, then closed.
+
+Routes proposed for the backend, in `src/api/mockProduction.ts`:
+
+- `GET/PATCH /production/settings`
+- `GET/POST /production/boms`, `GET/PATCH /production/boms/:id`
+- `GET/POST /production/work-orders`, `GET /production/work-orders/:id`, `POST /production/work-orders/from-sales`
+- `POST /production/work-orders/:id/` + `release`, `issue`, `send`, `log`, `output`, `return`, `close`, `cancel`
+- `POST /production/work-orders/:id/outputs/:entryId/` + `approve`, `reject`
+
+Tests: `src/api/__tests__/production.test.ts`.

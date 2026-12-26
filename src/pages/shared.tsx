@@ -14,12 +14,12 @@ export const MovementBadge = ({ type }: { type: MovementType }) => <Badge tone={
 
 /**
  * Why the stock moved, in plain words: "Delivered to Kumar Builders · SO-0001", with the order number
- * linking to that order when purchase or sales is on. Otherwise the reference and note as typed.
+ * linking to that order (or work order) when its module is on. Otherwise the reference and note as typed.
  */
 export function MovementReason({ m }: { m: { reference: string | null; note: string | null } }) {
   const { can } = useSession();
   const ref = m.reference;
-  const area = ref && /^PO-\d+$/.test(ref) && can.module.purchase ? 'purchase' : ref && /^SO-\d+$/.test(ref) && can.module.sales ? 'sales' : null;
+  const area = ref && /^PO-\d+$/.test(ref) && can.module.purchase ? 'purchase' : ref && /^SO-\d+$/.test(ref) && can.module.sales ? 'sales' : ref && /^WO-\d+$/.test(ref) && can.module.production ? 'production' : null;
   const refEl = ref ? (area ? <Link className="link" to={`/${area}?search=${encodeURIComponent(ref)}`} onClick={(e) => e.stopPropagation()}>{ref}</Link> : <span>{ref}</span>) : null;
   if (!refEl && !m.note) return null;
   // Don't repeat a note that only says the same as the reference.

@@ -45,16 +45,19 @@ export interface Capabilities {
   trade: boolean;
   /** Approve POs, record bills and invoices, payments, cancel orders, add vendors and customers. */
   manageTrade: boolean;
+  /** Bills of materials, create, release, close and cancel work orders, approve production entries. */
+  manageProduction: boolean;
 }
 export const capabilities = (role: Role | undefined, company: Company | null): Capabilities => {
   const has = (m: ModuleName) => !!company?.enabledModules.includes(m);
   const inventory = has('inventory');
   const purchase = inventory && has('purchase');
   const sales = inventory && has('sales');
+  const production = inventory && has('production');
   const companyStaff = role === 'ADMIN' || role === 'MANAGER';
   return {
     platformOwner: role === 'SUPER_ADMIN',
-    module: { inventory, purchase, sales },
+    module: { inventory, purchase, sales, production },
     manageInventory: inventory && companyStaff,
     adjustStock: inventory && companyStaff,
     viewUsers: role === 'SUPER_ADMIN' || companyStaff,
@@ -62,6 +65,7 @@ export const capabilities = (role: Role | undefined, company: Company | null): C
     manageCompany: role === 'ADMIN' && !!company,
     trade: purchase || sales,
     manageTrade: (purchase || sales) && companyStaff,
+    manageProduction: production && companyStaff,
   };
 };
 

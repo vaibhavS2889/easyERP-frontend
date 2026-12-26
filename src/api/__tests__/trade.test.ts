@@ -39,7 +39,7 @@ describe('purchase and sales (demo)', () => {
     const pos = (await admin.orders('PURCHASE')).items;
     expect(pos.map((o) => o.status).sort()).toEqual(['APPROVED', 'DRAFT', 'PENDING_APPROVAL']);
     expect(await admin.tradeSettings()).toEqual({ approvalLimit: '5000', gstState: 'Maharashtra' });
-    expect((await admin.me()).company?.enabledModules).toEqual(['inventory', 'purchase', 'sales']);
+    expect((await admin.me()).company?.enabledModules).toEqual(['inventory', 'purchase', 'sales', 'production']);
   });
 
   it('checks mobile numbers: required for customers, valid when given', async () => {
@@ -68,7 +68,7 @@ describe('purchase and sales (demo)', () => {
     const owner = await signIn('owner@easyerp.local', 'Owner1234!');
     const admin = { email: `a${Date.now()}@x.io`, password: 'Abcdefg1', firstName: 'A', lastName: 'B' };
     const bad = await failure(owner.createCompany({ code: 'NOINV', name: 'No inventory', enabledModules: ['sales'], admin }));
-    expect(bad.fieldErrors.enabledModules).toEqual(['Purchase and Sales need the Inventory module']);
+    expect(bad.fieldErrors.enabledModules).toEqual(['Purchase, Sales and Production need the Inventory module']);
     const c = await owner.createCompany({ code: 'SELLS', name: 'Sells only', enabledModules: ['inventory', 'sales'], admin });
     const them = await signIn(admin.email, admin.password);
     expect((await them.parties('SALE')).total).toBe(0);

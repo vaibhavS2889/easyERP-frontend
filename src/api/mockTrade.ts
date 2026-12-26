@@ -17,9 +17,9 @@ import {
 import { MOBILE_HINT, normalizeMobile } from '../lib/phone';
 import { HttpError, V, badRequest, conflict, contains, forbidden, fromMilli, move, norm, notFound, nowIso, paginate, toMilli, uuid, type Db } from './mock';
 
-interface DbParty extends Party { companyId: string }
-interface DbLine { id: string; productId: string; quantity: string; unitPrice: string; taxRate: string; done: string }
-interface DbOrder {
+export interface DbParty extends Party { companyId: string }
+export interface DbLine { id: string; productId: string; quantity: string; unitPrice: string; taxRate: string; done: string }
+export interface DbOrder {
   id: string; companyId: string; kind: TradeKind; number: string; status: OrderStatus; partyId: string; warehouseId: string;
   orderDate: string; notes: string | null; lines: DbLine[];
   document: { number: string; date: string; lines: { lineId: string; quantity: string }[] } | null;
@@ -37,7 +37,7 @@ export interface TradeDb {
   seq: Record<string, number>;
   seeded: string[];
 }
-type WithTrade = Db & { trade?: TradeDb };
+export type WithTrade = Db & { trade?: TradeDb };
 
 const DEFAULTS: TradeSettings = { approvalLimit: '5000', gstState: 'Maharashtra' };
 const today = () => new Date().toISOString().slice(0, 10);
@@ -48,12 +48,12 @@ const rupees = (p: number) => (p / 100).toFixed(2);
 const lineAmount = (qty: string, price: string) => Math.round((toMilli(qty) * paise(price)) / 1000);
 const taxOf = (amount: number, rate: string) => Math.round((amount * Number(rate)) / 100);
 
-function trade(db: WithTrade): TradeDb {
+export function trade(db: WithTrade): TradeDb {
   db.trade ??= { parties: [], orders: [], settings: {}, seq: {}, seeded: [] };
   return db.trade;
 }
 const settingsOf = (t: TradeDb, cid: string) => (t.settings[cid] ??= { ...DEFAULTS });
-const nextNumber = (t: TradeDb, cid: string, prefix: string) => {
+export const nextNumber = (t: TradeDb, cid: string, prefix: string) => {
   const k = `${cid}:${prefix}`;
   t.seq[k] = (t.seq[k] ?? 0) + 1;
   return `${prefix}-${String(t.seq[k]).padStart(4, '0')}`;

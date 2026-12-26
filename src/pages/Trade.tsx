@@ -13,6 +13,7 @@ import { dayOf, fmtDate, fmtDateTime, money, qty } from '../lib/format';
 import { countryOptions, dialCode, splitMobile, type CountryCode } from '../lib/phone';
 import { useDebounced, useLoad, useSession } from '../session';
 import { ProductLink, useCatalog } from './shared';
+import { SalesOrderProduction } from './Production';
 
 // ─── Wording ───
 
@@ -384,6 +385,7 @@ export function OrderDetail({ kind }: { kind: TradeKind }) {
               </ul>
             )}
           </Card>
+          {kind === 'SALE' && <SalesOrderProduction order={ord} />}
           <Card title="History">
             <ul className="history">
               {[...ord.history].reverse().map((h, i) => (

@@ -2,6 +2,7 @@ import type { ApiClient } from './client';
 import type {
   Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
   Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings,
+  Bom, BomInput, ProductionSettings, WorkOrder, WorkOrderInput, WorkOrderStatus,
 } from './types';
 
 type Paging = { page?: number; pageSize?: number };
@@ -67,6 +68,24 @@ export const endpoints = (c: ApiClient) => ({
   updateOrder: (k: TradeKind, id: string, b: Partial<OrderInput>) => c.patch<Order>(`${orderPath(k)}/${id}`, b).then(fillOrder),
   /** submit, approve, reject, confirm, receive, deliver, bill, invoice, payments, cancel or change. */
   orderAction: (k: TradeKind, id: string, action: string, b: object = {}) => c.post<Order>(`${orderPath(k)}/${id}/${action}`, b).then(fillOrder),
+
+  // Production (in-browser demo only for now)
+  productionSettings: () => c.get<ProductionSettings>('/production/settings'),
+  updateProductionSettings: (b: Partial<ProductionSettings>) => c.patch<ProductionSettings>('/production/settings', b),
+  boms: (q: Paging & { search?: string; productId?: string; isActive?: boolean } = {}) =>
+    c.get<Page<Bom>>('/production/boms', { ...q, isActive: bool(q.isActive) }),
+  createBom: (b: BomInput) => c.post<Bom>('/production/boms', b),
+  updateBom: (id: string, b: Partial<BomInput>) => c.patch<Bom>(`/production/boms/${id}`, b),
+  workOrders: (q: Paging & { status?: WorkOrderStatus; search?: string; salesOrderId?: string; productId?: string } = {}) =>
+    c.get<Page<WorkOrder>>('/production/work-orders', q),
+  workOrder: (id: string) => c.get<WorkOrder>(`/production/work-orders/${id}`),
+  createWorkOrder: (b: WorkOrderInput) => c.post<WorkOrder>('/production/work-orders', b),
+  workOrdersFromSales: (salesOrderId: string) =>
+    c.post<{ created: WorkOrder[]; skipped: { sku: string; reason: string }[] }>('/production/work-orders/from-sales', { salesOrderId }),
+  /** release, issue, send, log, output, return, close or cancel. */
+  workOrderAction: (id: string, action: string, b: object = {}) => c.post<WorkOrder>(`/production/work-orders/${id}/${action}`, b),
+  decideOutput: (id: string, entryId: string, decision: 'approve' | 'reject', note?: string) =>
+    c.post<WorkOrder>(`/production/work-orders/${id}/outputs/${entryId}/${decision}`, { note: note || null }),
 });
 
 /**

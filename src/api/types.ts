@@ -9,7 +9,7 @@ export type CompanyRole = Exclude<Role, 'SUPER_ADMIN'>;
 export const COMPANY_ROLES: CompanyRole[] = ['ADMIN', 'MANAGER', 'EMPLOYEE'];
 
 /** Modules a company can be given. Users, profile and company settings are always available. */
-export type ModuleName = 'inventory' | 'purchase' | 'sales';
+export type ModuleName = 'inventory' | 'purchase' | 'sales' | 'production';
 /**
  * `requires`: switching this on needs that module too. `demoOnly`: only the in-browser demo serves it
  * so far, so the platform owner is offered it only there.
@@ -18,6 +18,7 @@ export const MODULES: { key: ModuleName; label: string; help: string; requires?:
   { key: 'inventory', label: 'Inventory', help: 'Products, warehouses, stock and movements' },
   { key: 'purchase', label: 'Purchase', help: 'Vendors, purchase orders, approvals, goods receipt, bills and payments', requires: 'inventory', demoOnly: true },
   { key: 'sales', label: 'Sales', help: 'Customers, quotes, orders, delivery, GST invoices and payments', requires: 'inventory', demoOnly: true },
+  { key: 'production', label: 'Production', help: 'Bills of materials, routings, work orders, material issue, operations, job work, output, rejects and scrap', requires: 'inventory', demoOnly: true },
 ];
 
 export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';
@@ -331,3 +332,146 @@ export const INDIAN_STATES = [
   'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh',
   'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Lakshadweep',
 ] as const;
+
+// ─── Production (served by the in-browser demo only, until the backend adds it) ───
+
+/** One step of the routing: OP10, OP20, … An outside step is job work done by another firm. */
+export interface BomOperation {
+  id: string;
+  code: string;
+  name: string;
+  workstation: string | null;
+  /** Minutes per piece, for planning. */
+  minutes: string | null;
+  outside: boolean;
+  /** The job worker, for an outside step. */
+  jobWorker: string | null;
+}
+
+/** The recipe for one part: what goes in per piece, the steps, and which stores it uses. */
+export interface Bom {
+  id: string;
+  code: string;
+  product: ProductRef;
+  /** Raw material per one piece of the part. */
+  materials: { product: ProductRef; quantity: string }[];
+  /** Expected scrap per piece (e.g. kg of steel offcut), optional. */
+  scrap: { product: ProductRef; quantity: string } | null;
+  operations: BomOperation[];
+  rmWarehouse: WarehouseRef;
+  fgWarehouse: WarehouseRef;
+  rejectWarehouse: WarehouseRef;
+  notes: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface BomInput {
+  productId: string;
+  materials: { productId: string; quantity: string }[];
+  scrapProductId?: string | null;
+  scrapQuantity?: string | null;
+  operations: { name: string; workstation?: string | null; minutes?: string | null; outside?: boolean; jobWorker?: string | null }[];
+  rmWarehouseId: string;
+  fgWarehouseId: string;
+  rejectWarehouseId: string;
+  notes?: string | null;
+  isActive?: boolean;
+}
+
+/**
+ * DRAFT → (release) RELEASED → (issue material) IN_PROGRESS → COMPLETED when every piece is
+ * accounted for as good or rejected → CLOSED. CANCELLED before any material is issued.
+ */
+export type WorkOrderStatus = 'DRAFT' | 'RELEASED' | 'IN_PROGRESS' | 'COMPLETED' | 'CLOSED' | 'CANCELLED';
+export const WORK_ORDER_STATUSES: WorkOrderStatus[] = ['DRAFT', 'RELEASED', 'IN_PROGRESS', 'COMPLETED', 'CLOSED', 'CANCELLED'];
+
+/**
+ * Where a step stands. AWAITING_MATERIAL: nothing issued for it yet. BLOCKED: the step before
+ * hasn't passed any pieces on yet. AT_VENDOR: pieces are out with the job worker.
+ */
+export type StepStatus = 'AWAITING_MATERIAL' | 'BLOCKED' | 'READY' | 'AT_VENDOR' | 'DONE';
+
+export interface WorkOrderOperation extends BomOperation {
+  /** Pieces that reached this step. */
+  input: string;
+  good: string;
+  rejected: string;
+  /** Outside steps: pieces sent to the job worker so far. */
+  sent: string;
+  /** Pieces that can be logged now (for an outside step: received back from the job worker). */
+  canLog: string;
+  /** Outside steps: pieces that can be sent out now. */
+  canSend: string;
+  status: StepStatus;
+}
+
+export interface WorkOrderMaterial {
+  product: ProductRef;
+  perPiece: string;
+  required: string;
+  issued: string;
+  /** In the raw-material store right now. */
+  available: string;
+  /** Still needed for the pieces not issued yet, beyond what's in the store. */
+  short: string;
+}
+
+/** A production entry: good parts into the finished-goods store, rejects and scrap into the reject store. */
+export interface OutputEntry {
+  id: string;
+  number: string;
+  good: string;
+  rejected: string;
+  scrap: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  note: string | null;
+  by: string;
+  at: string;
+  decidedBy: string | null;
+  decisionNote: string | null;
+}
+
+export interface WorkOrder {
+  id: string;
+  number: string;
+  status: WorkOrderStatus;
+  product: ProductRef;
+  bom: { id: string; code: string };
+  quantity: string;
+  dueDate: string | null;
+  salesOrder: { id: string; number: string; customer: string } | null;
+  notes: string | null;
+  rmWarehouse: WarehouseRef;
+  fgWarehouse: WarehouseRef;
+  rejectWarehouse: WarehouseRef;
+  /** Pieces material has been issued for (after returns). */
+  issued: string;
+  /** Pieces that can still be issued. */
+  toIssue: string;
+  /** Pieces whose unused material can go back to the store. */
+  returnable: string;
+  materials: WorkOrderMaterial[];
+  scrapProduct: ProductRef | null;
+  operations: WorkOrderOperation[];
+  /** Good pieces in the finished-goods store. */
+  produced: string;
+  /** Rejected pieces posted to the reject store. */
+  rejected: string;
+  /** Good pieces ready for a production entry. */
+  outputLeft: string;
+  /** Rejected pieces (from the steps) not posted yet. */
+  rejectsLeft: string;
+  pending: { good: string; rejected: string };
+  outputs: OutputEntry[];
+  history: OrderEvent[];
+  createdBy: { id: string; firstName: string; lastName: string };
+  createdAt: string;
+  updatedAt: string;
+}
+export interface WorkOrderInput { productId: string; quantity: string; dueDate?: string | null; salesOrderId?: string | null; notes?: string | null }
+
+export interface ProductionSettings {
+  /** Production entries wait for a manager or admin before stock moves. */
+  approveOutput: boolean;
+}

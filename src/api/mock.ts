@@ -5,6 +5,7 @@
  * Data persists in localStorage. Passwords are kept in plain text: demo only.
  */
 import type { Request, Response, Transport } from './client';
+import { prepareProduction, productionRoutes } from './mockProduction';
 import { prepareTrade, tradeRoutes } from './mockTrade';
 import {
   DATE_FORMATS, DEFAULT_SETTINGS, type Company, type CompanySettings, type DateFormat, type ModuleName, type Movement,
@@ -51,7 +52,7 @@ export interface Db {
 
 const DB_VERSION = 2;
 const DB_KEY = 'easyerp:demo-api:v2';
-const MODULE_NAMES: ModuleName[] = ['inventory', 'purchase', 'sales'];
+const MODULE_NAMES: ModuleName[] = ['inventory', 'purchase', 'sales', 'production'];
 const ACCESS_TTL = 15 * 60 * 1000;
 const REFRESH_TTL = 7 * 24 * 60 * 60 * 1000;
 
@@ -142,7 +143,7 @@ export class V {
     const bad = v.filter((m) => !MODULE_NAMES.includes(m as ModuleName));
     if (bad.length) { this.add(k, `Invalid input: expected ${MODULE_NAMES.map((m) => `"${m}"`).join('|')}`); return undefined; }
     // Purchase and sales move stock, so they need inventory (demo-only modules, see mockTrade.ts).
-    if ((v.includes('purchase') || v.includes('sales')) && !v.includes('inventory')) { this.add(k, 'Purchase and Sales need the Inventory module'); return undefined; }
+    if ((v.includes('purchase') || v.includes('sales') || v.includes('production')) && !v.includes('inventory')) { this.add(k, 'Purchase, Sales and Production need the Inventory module'); return undefined; }
     return MODULE_NAMES.filter((m) => v.includes(m));
   }
   /** Partial company settings, strict like the backend's schema; every problem is reported under `k`. */
@@ -381,7 +382,8 @@ export class DemoServer {
 
   transport: Transport = async (req) => {
     if (this.persist) await new Promise((r) => setTimeout(r, 120)); // feel like a network call
-    if (prepareTrade(this.db)) this.save();
+    // Production seeds after trade: its sample sales order joins the trade data.
+    if ([prepareTrade(this.db), prepareProduction(this.db)].some(Boolean)) this.save();
     // Work on a copy: a request that fails half-way changes nothing, like a database transaction.
     const draft = structuredClone(this.db);
     try {
@@ -660,6 +662,9 @@ export class DemoServer {
     // Purchase and sales: demo only, see mockTrade.ts.
     const trade = tradeRoutes(db, me, req, seg);
     if (trade) return trade;
+    // Production: demo only, see mockProduction.ts.
+    const production = productionRoutes(db, me, req, seg);
+    if (production) return production;
 
     throw new HttpError(404, 'NOT_FOUND', `Route ${method} ${path} not found`);
   }
