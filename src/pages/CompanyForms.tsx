@@ -57,8 +57,11 @@ export function SettingsFields({ value, onChange, error }: { value: CompanySetti
 
 export function ModulePicker({ value, onChange, error }: { value: ModuleName[]; onChange: (m: ModuleName[]) => void; error?: string[] }) {
   const { backend } = useSession();
-  // Purchase and Sales exist only on the in-browser demo for now; a live server would reject them.
+  // Prototype modules are offered only on the in-browser demo, where a live server would reject them;
+  // one a company already has on the live server is shown so it can be kept or switched off.
   const offered = MODULES.filter((m) => !m.demoOnly || backend.mode === 'demo' || value.includes(m.key));
+  const hidden = MODULES.filter((m) => !offered.includes(m)).map((m) => m.label);
+  const waiting = hidden.length ? ` ${hidden.join(' and ')} will appear here once the backend supports ${hidden.length > 1 ? 'them' : 'it'}.` : '';
   const neededBy = (k: ModuleName) => MODULES.filter((m) => m.requires === k && value.includes(m.key));
   const toggle = (k: ModuleName, on: boolean) => {
     if (on) onChange([...new Set([...value, k, ...MODULES.filter((m) => m.key === k && m.requires).map((m) => m.requires!)])]);
@@ -72,11 +75,11 @@ export function ModulePicker({ value, onChange, error }: { value: ModuleName[]; 
         return (
           <label key={m.key} className="check" title={locked ? `Needed by ${neededBy(m.key).map((x) => x.label).join(' and ')}` : undefined}>
             <input type="checkbox" checked={value.includes(m.key)} disabled={locked} onChange={(e) => toggle(m.key, e.target.checked)} />
-            <span><strong>{m.label}</strong> <span className="muted small">{m.help}{m.requires ? `. Needs ${moduleLabel(m.requires)}` : ''}{m.demoOnly ? ' (prototype: demo data only)' : ''}</span></span>
+            <span><strong>{m.label}</strong> <span className="muted small">{m.help}{m.requires ? `. Needs ${moduleLabel(m.requires)}` : ''}{m.demoOnly && backend.mode === 'demo' ? ' (prototype)' : ''}</span></span>
           </label>
         );
       })}
-      <span className="field-hint">Users, profiles and company settings are always included.{backend.mode === 'live' ? ' Purchase and Sales will appear here once the backend supports them.' : ''}</span>
+      <span className="field-hint">Users, profiles and company settings are always included.{waiting}</span>
       {error?.length ? <span className="field-error">{error[0]}</span> : null}
     </fieldset>
   );
