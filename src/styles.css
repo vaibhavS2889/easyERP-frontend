@@ -159,6 +159,7 @@ tr.row-bad td { background: #fff8f8; }
 .kv > div { margin-bottom: 12px; }
 .note { background: #f6f8fb; border-left: 3px solid var(--brand-2); padding: 8px 12px; border-radius: 6px; margin: 10px 0; }
 .note.bad { border-left-color: var(--bad); background: var(--bad-bg); }
+.note.good { border-left-color: var(--good); }
 
 /* lines editor */
 .lines { margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; }

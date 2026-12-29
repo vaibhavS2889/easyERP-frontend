@@ -1,6 +1,5 @@
 /**
- * Production for the in-browser demo. easyERP-backend doesn't serve it yet, so these routes are a
- * proposal in the backend's conventions (company-scoped data, decimals as strings, the same errors):
+ * Production for the in-browser demo, in the backend's conventions (company-scoped data, decimals as strings, the same errors):
  *
  *   GET/PATCH /production/settings
  *   GET/POST /production/boms, GET/PATCH /production/boms/:id
@@ -8,16 +7,22 @@
  *   POST /production/work-orders/from-sales { salesOrderId }: work orders for what a sales order still needs
  *   POST /production/work-orders/:id/{release|issue|send|log|output|return|close|cancel}
  *   POST /production/work-orders/:id/outputs/:entryId/{approve|reject}
+ *   GET /production/scrap-report?month=YYYY-MM: expected against actual scrap, and each work order's material balance
  *
  * The flow: a bill of materials (BOM) says what one piece needs and its steps (OP10, OP20, …).
  * A work order makes N pieces: material is issued out of the raw-material store, each step logs
  * good and rejected pieces (a step can only work on what the step before passed on; outside steps
  * go to a job worker and come back), and a production entry puts good parts into the finished-goods
  * store and rejects and scrap into the reject store, after approval if the company wants that.
+ *
+ * Material balance: with a finished weight per piece on the BOM, every work order checks that
+ * (good + rejected) × finished weight + scrap matches the material used for those pieces, within a
+ * tolerance (the BOM's, else the company's, 5% by default). More than was issued is refused; a gap
+ * over the tolerance needs a reason before the work order can be closed.
  */
 import type { Request, Response } from './client';
 import {
-  WORK_ORDER_STATUSES, type Bom, type ProductionSettings, type Role, type StepStatus, type WorkOrder, type WorkOrderStatus,
+  WORK_ORDER_STATUSES, type Bom, type MaterialBalance, type ProductionSettings, type ScrapReport, type Role, type StepStatus, type WorkOrder, type WorkOrderStatus,
 } from './types';
 import { HttpError, V, badRequest, conflict, contains, forbidden, fromMilli, move, notFound, nowIso, paginate, toMilli, uuid, type Db } from './mock';
 import { nextNumber as tradeNumber, trade, type DbOrder, type DbParty, type WithTrade } from './mockTrade';
@@ -29,6 +34,10 @@ interface DbBom {
   scrap: { productId: string; quantity: string } | null;
   operations: DbStep[];
   rmWarehouseId: string; fgWarehouseId: string; rejectWarehouseId: string;
+  /** Weight of one finished piece, in the scrap item's unit; turns on the material balance. */
+  netWeight?: string | null;
+  /** Allowed gap in the material balance, in %; null uses the company's. */
+  tolerance?: string | null;
   notes: string | null; isActive: boolean; createdAt: string; updatedAt: string;
 }
 /** Quantities on work orders are kept in thousandths (like stock), so the maths is exact. */
@@ -45,6 +54,9 @@ interface DbWo {
   /** Copied from the BOM when the work order is made, so later BOM edits don't change it. */
   materials: { productId: string; perPiece: string }[];
   scrapProductId: string | null;
+  scrapPerPiece?: string | null;
+  netWeight?: string | null;
+  tolerance?: string | null;
   rmWarehouseId: string; fgWarehouseId: string; rejectWarehouseId: string;
   operations: DbWoStep[];
   outputs: DbOutput[];
@@ -72,7 +84,11 @@ function prod(db: WithProduction): ProductionDb {
   db.production ??= { boms: [], workOrders: [], settings: {}, seq: {}, seeded: [] };
   return db.production;
 }
-const settingsOf = (p: ProductionDb, cid: string) => (p.settings[cid] ??= { approveOutput: false });
+const settingsOf = (p: ProductionDb, cid: string) => {
+  const x = (p.settings[cid] ??= { approveOutput: false, scrapTolerance: '5' });
+  x.scrapTolerance ??= '5';
+  return x;
+};
 const nextNumber = (p: ProductionDb, cid: string, prefix: string) => {
   const k = `${cid}:${prefix}`;
   p.seq[k] = (p.seq[k] ?? 0) + 1;
@@ -116,6 +132,35 @@ function calc(wo: DbWo) {
   const returnable = first ? wo.issued - (first.o.outside ? first.o.sent : first.o.good + first.o.rejected) : outputLeft;
   return { steps, produced, rejected, pendingGood, pendingRej, outputLeft, rejectsLeft, returnable };
 }
+
+// ─── Material balance: does what came out match the material that went in? ───
+
+function balanceOf(db: Db, wo: DbWo, extra = { pieces: 0, scrap: 0 }): MaterialBalance & { raw: { issued: number; out: number } } {
+  const tolerance = wo.tolerance ?? settingsOf(prodOf(db), wo.companyId).scrapTolerance ?? '5';
+  const unit = wo.scrapProductId ? productRef(db, wo.scrapProductId).unit : '';
+  const live = wo.outputs.filter((e) => e.status !== 'REJECTED');
+  const pieces = live.reduce((a, e) => a + e.good + e.rejected, 0) + extra.pieces;
+  const scrap = live.reduce((a, e) => a + e.scrap, 0) + extra.scrap;
+  const empty = { unit, issued: '0', inProcess: '0', used: '0', pieces: F(pieces), parts: '0', scrap: F(scrap), unaccounted: '0', unaccountedPct: '0', tolerance };
+  const skip = (reason: string) => ({ ...empty, state: 'NOT_CHECKED' as const, reason, raw: { issued: 0, out: 0 } });
+  if (!wo.scrapProductId) return skip('The bill of materials has no scrap item');
+  if (!wo.netWeight) return skip('Add the finished weight per piece to the bill of materials');
+  const other = wo.materials.map((m) => productRef(db, m.productId)).filter((p) => p.unit !== unit);
+  if (other.length) return skip(`${other.map((p) => p.sku).join(', ')} is counted in ${other[0].unit}, scrap in ${unit}: they can't be compared`);
+  const perPiece = wo.materials.reduce((a, m) => a + M(m.perPiece), 0); // thousandths of a unit per piece
+  const issued = Math.round((perPiece * wo.issued) / 1000);
+  const used = Math.round((perPiece * pieces) / 1000);
+  const parts = times(wo.netWeight, pieces);
+  const out = parts + scrap;
+  const gap = used - out;
+  const pct = used > 0 ? Math.round((gap / used) * 1000) / 10 : 0;
+  const state = out > issued ? 'OVER_ISSUED' : pieces === 0 ? 'NOTHING_YET' : pct > Number(tolerance) ? 'OVER_TOLERANCE' : 'OK';
+  return {
+    unit, issued: F(issued), inProcess: F(Math.max(0, issued - used)), used: F(used), pieces: F(pieces), parts: F(parts), scrap: F(scrap),
+    unaccounted: F(gap), unaccountedPct: String(pct), tolerance, state, reason: null, raw: { issued, out },
+  };
+}
+const publicBalance = (b: ReturnType<typeof balanceOf>): MaterialBalance => { const { raw: _raw, ...rest } = b; return rest; };
 
 // ─── Actions, shared by the routes and the sample data ───
 
@@ -208,6 +253,12 @@ function output(db: Db, wo: DbWo, good: number, rejected: number, scrap: number,
   if (last && rejected > c.rejectsLeft) errors.rejected = [c.rejectsLeft > 0 ? `Only ${pcs(c.rejectsLeft)} were rejected at the steps` : 'No rejects were logged at the steps'];
   if (!last && good + rejected > c.outputLeft) errors.rejected = [`Good and rejected together can be at most ${pcs(c.outputLeft)}`];
   if (scrap > 0 && !wo.scrapProductId) errors.scrap = ['The bill of materials has no scrap item'];
+  if (!Object.keys(errors).length) {
+    const b = balanceOf(db, wo, { pieces: good + rejected, scrap });
+    if (b.state === 'OVER_ISSUED') {
+      errors.scrap = [`Parts and scrap come to ${F(b.raw.out)} ${b.unit}, but only ${F(b.raw.issued)} ${b.unit} of material was issued: check the scrap weight`];
+    }
+  }
   if (Object.keys(errors).length) throw badRequest('Validation failed', errors);
   const e: DbOutput = { id: uuid(), number: nextNumber(prodOf(db), wo.companyId, 'PE'), good, rejected, scrap, status: needsApproval ? 'PENDING' : 'APPROVED', note, byId, at: nowIso(), decidedById: null, decisionNote: null };
   wo.outputs.push(e);
@@ -238,7 +289,9 @@ export function prepareProduction(db: WithProduction): boolean {
   const p = prod(db);
   const todo = db.companies.filter((c) => !p.seeded.includes(c.id));
   for (const c of todo) seed(db, p, c.id);
-  return todo.length > 0;
+  const old = p.boms.some((b) => b.netWeight === undefined) || p.workOrders.some((w) => w.netWeight === undefined);
+  if (old) upgrade(db, p);
+  return todo.length > 0 || old;
 }
 
 function seed(db: WithProduction, p: ProductionDb, cid: string) {
@@ -274,23 +327,23 @@ function seed(db: WithProduction, p: ProductionDb, cid: string) {
 
   const step = (name: string, workstation: string | null, minutes: string | null, jobWorker: string | null = null): DbStep =>
     ({ id: uuid(), name, workstation, minutes, outside: !!jobWorker, jobWorker });
-  const bom = (productId: string, materials: [string, string][], scrapQty: string | null, operations: DbStep[], notes: string | null = null) => {
+  const bom = (productId: string, materials: [string, string][], scrapQty: string | null, netWeight: string | null, operations: DbStep[], notes: string | null = null) => {
     const b: DbBom = {
       id: uuid(), companyId: cid, code: nextNumber(p, cid, 'BOM'), productId, materials: materials.map(([productId, quantity]) => ({ productId, quantity })),
-      scrap: scrapQty ? { productId: scrap, quantity: scrapQty } : null, operations, rmWarehouseId: main.id, fgWarehouseId: main.id, rejectWarehouseId: rej!.id,
+      scrap: scrapQty ? { productId: scrap, quantity: scrapQty } : null, operations, netWeight, tolerance: null, rmWarehouseId: main.id, fgWarehouseId: main.id, rejectWarehouseId: rej!.id,
       notes, isActive: true, createdAt: at, updatedAt: at,
     };
     p.boms.push(b);
     return b;
   };
-  const bGusset = bom(gusset, [[crca, '0.18']], '0.03', [
+  const bGusset = bom(gusset, [[crca, '0.18']], '0.03', '0.15', [
     step('Shearing', 'Shearing M/C 1', '0.2'), step('Blanking', 'Press 100T', '0.3'), step('Piercing', 'Press 60T', '0.25'),
     step('Forming', 'Press 100T', '0.3'), step('Zinc plating', null, null, 'Sai Plating Works'), step('Final inspection', 'QC table', '0.1'),
   ], 'Buyer part name: GUSSET INNER R (Indo Auto)');
-  const bStay = bom(stay, [[hr, '0.42']], '0.05', [
+  const bStay = bom(stay, [[hr, '0.42']], '0.05', '0.37', [
     step('Blanking', 'Press 100T', '0.3'), step('Bending', 'Press brake', '0.5'), step('Piercing', 'Press 60T', '0.25'), step('Inspection', 'QC table', '0.1'),
   ]);
-  const bPipe = bom(pipeL, [[pipe, '0.65']], '0.02', [
+  const bPipe = bom(pipeL, [[pipe, '0.65']], '0.02', '0.42', [
     step('Cutting', 'Pipe cutter', '0.4'), step('Bending', 'Pipe bender', '0.8'), step('End forming', 'Press 60T', '0.4'), step('Inspection', 'QC table', '0.1'),
   ]);
 
@@ -336,6 +389,35 @@ function seed(db: WithProduction, p: ProductionDb, cid: string) {
   post(db, wo3, e, manager.id);
 
   makeWo(db, p, bGusset, M('300'), today(12), null, 'Buffer stock for January', manager.id);
+
+  // Two finished batches for the scrap report: one balances, one has material unaccounted for.
+  const finished = (pieces: string, rejected: string, scrapKg: string, notes: string) => {
+    const wo = makeWo(db, p, bStay, M(pieces), today(-2), null, notes, manager.id);
+    release(wo, manager.id);
+    issue(db, wo, M(pieces), employee.id);
+    for (const [i, o] of wo.operations.entries()) logStep(wo, o.id, M(pieces) - (i >= 1 ? M(rejected) : 0), i === 1 ? M(rejected) : 0, { operator: 'Manoj', shift: 'A' }, employee.id);
+    output(db, wo, M(pieces) - M(rejected), M(rejected), M(scrapKg), null, false, manager.id);
+    return wo;
+  };
+  const ok = finished('50', '1', '2.3', 'For stock');
+  ok.status = 'CLOSED';
+  log(ok, manager.id, 'Closed');
+  finished('40', '0', '1', 'For stock: scrap weighed light');
+}
+
+/** Demo data saved before the material balance existed: give the sample parts their finished weights. */
+function upgrade(db: WithProduction, p: ProductionDb) {
+  const weights: Record<string, string> = { 'GUSSET-IN-R': '0.15', 'STAY-MTG': '0.37', 'PIPE-L': '0.42' };
+  for (const b of p.boms) {
+    if (b.netWeight !== undefined) continue;
+    b.netWeight = weights[db.products.find((x) => x.id === b.productId)?.sku ?? ''] ?? null;
+    b.tolerance = null;
+  }
+  for (const w of p.workOrders) {
+    if (w.netWeight !== undefined) continue;
+    const b = p.boms.find((x) => x.id === w.bomId);
+    w.netWeight = b?.netWeight ?? null; w.tolerance = b?.tolerance ?? null; w.scrapPerPiece = b?.scrap?.quantity ?? null;
+  }
 }
 
 function makeWo(db: Db, p: ProductionDb, b: DbBom, quantity: number, dueDate: string | null, salesOrderId: string | null, notes: string | null, byId: string) {
@@ -344,6 +426,7 @@ function makeWo(db: Db, p: ProductionDb, b: DbBom, quantity: number, dueDate: st
     id: uuid(), companyId: b.companyId, number: nextNumber(p, b.companyId, 'WO'), status: 'DRAFT', productId: b.productId, bomId: b.id,
     quantity, dueDate, salesOrderId, notes, issued: 0,
     materials: b.materials.map((m) => ({ productId: m.productId, perPiece: m.quantity })), scrapProductId: b.scrap?.productId ?? null,
+    scrapPerPiece: b.scrap?.quantity ?? null, netWeight: b.netWeight ?? null, tolerance: b.tolerance ?? null,
     rmWarehouseId: b.rmWarehouseId, fgWarehouseId: b.fgWarehouseId, rejectWarehouseId: b.rejectWarehouseId,
     operations: b.operations.map((o, i) => ({ ...o, code: `OP${(i + 1) * 10}`, sent: 0, good: 0, rejected: 0 })),
     outputs: [], history: [], createdById: byId, createdAt: at, updatedAt: at,
@@ -381,8 +464,11 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       if (me.role !== 'ADMIN') throw forbidden('Only admins can change these settings');
       const v = new V(body);
       const approveOutput = v.bool('approveOutput');
+      const scrapTolerance = v.decimal('scrapTolerance', 1, { optional: true });
+      if (scrapTolerance !== undefined && Number(scrapTolerance) > 50) (v.errors.scrapTolerance ??= []).push('At most 50%');
       v.done();
       if (approveOutput !== undefined) settingsOf(p, cid).approveOutput = approveOutput;
+      if (scrapTolerance != null) settingsOf(p, cid).scrapTolerance = scrapTolerance;
       return ok(settingsOf(p, cid));
     }
   }
@@ -425,6 +511,9 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       const isActive = v.bool('isActive');
       const scrapProductId = body.scrapProductId === null || body.scrapProductId === '' ? null : v.uuid('scrapProductId', true);
       const scrapQuantity = body.scrapQuantity === null || body.scrapQuantity === '' ? null : v.decimal('scrapQuantity', 3, { optional: true, positive: true });
+      const netWeight = body.netWeight === null || body.netWeight === '' ? null : v.decimal('netWeight', 3, { optional: true, positive: true });
+      const tolerance = body.tolerance === null || body.tolerance === '' ? null : v.decimal('tolerance', 1, { optional: true });
+      if (tolerance && Number(tolerance) > 50) (v.errors.tolerance ??= []).push('At most 50%');
       let materials: { productId: string; quantity: string }[] | undefined;
       if (body.materials !== undefined || !partial) {
         const raw = body.materials;
@@ -458,7 +547,7 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
           return o;
         });
       }
-      return { productId, rmWarehouseId, fgWarehouseId, rejectWarehouseId, notes, isActive, scrapProductId, scrapQuantity, materials, operations };
+      return { productId, rmWarehouseId, fgWarehouseId, rejectWarehouseId, notes, isActive, scrapProductId, scrapQuantity, netWeight, tolerance, materials, operations };
     };
     const check = (v: V, f: ReturnType<typeof fields>, partProductId: string) => {
       if (f.productId) product(f.productId, 'productId', v);
@@ -470,6 +559,11 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       if (f.materials && new Set(f.materials.map((m) => m.productId)).size < f.materials.length) (v.errors.materials ??= []).push('Each raw material once, please');
       if (f.scrapProductId) product(f.scrapProductId, 'scrapProductId', v);
       if (f.scrapProductId && !f.scrapQuantity && f.scrapQuantity !== undefined) (v.errors.scrapQuantity ??= []).push('How much scrap per piece?');
+      if (f.netWeight && f.materials) {
+        const units = new Set(f.materials.map((m) => db.products.find((x) => x.id === m.productId)?.unit));
+        const total = f.materials.reduce((a, m) => a + Number(m.quantity || 0), 0);
+        if (units.size === 1 && Number(f.netWeight) > total) (v.errors.netWeight ??= []).push(`Can’t weigh more than the ${total} of material that goes into it`);
+      }
       warehouse(f.rmWarehouseId, 'rmWarehouseId', v);
       warehouse(f.fgWarehouseId, 'fgWarehouseId', v);
       warehouse(f.rejectWarehouseId, 'rejectWarehouseId', v);
@@ -489,6 +583,7 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
         id: uuid(), companyId: cid, code: nextNumber(p, cid, 'BOM'), productId: f.productId!, materials: f.materials!,
         scrap: f.scrapProductId && f.scrapQuantity ? { productId: f.scrapProductId, quantity: f.scrapQuantity } : null,
         operations: f.operations!, rmWarehouseId: f.rmWarehouseId!, fgWarehouseId: f.fgWarehouseId!, rejectWarehouseId: f.rejectWarehouseId!,
+        netWeight: f.netWeight ?? null, tolerance: f.tolerance ?? null,
         notes: f.notes || null, isActive: active, createdAt: at, updatedAt: at,
       };
       p.boms.push(b);
@@ -515,6 +610,8 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       if (f.fgWarehouseId) b.fgWarehouseId = f.fgWarehouseId;
       if (f.rejectWarehouseId) b.rejectWarehouseId = f.rejectWarehouseId;
       if (f.notes !== undefined) b.notes = f.notes || null;
+      if (f.netWeight !== undefined) b.netWeight = f.netWeight;
+      if (f.tolerance !== undefined) b.tolerance = f.tolerance;
       if (f.scrapProductId === null) b.scrap = null;
       else if (f.scrapProductId) b.scrap = { productId: f.scrapProductId, quantity: f.scrapQuantity ?? b.scrap?.quantity ?? '0' };
       else if (f.scrapQuantity && b.scrap) b.scrap.quantity = f.scrapQuantity;
@@ -522,6 +619,13 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       return ok(expandBom(db, b));
     }
     return null;
+  }
+
+  if (seg[1] === 'scrap-report' && seg.length === 2 && method === 'GET') {
+    const v = new V(q);
+    const month = v.str('month', { max: 7, optional: true, re: [/^\d{4}-\d{2}$/, 'Use YYYY-MM'] }) ?? nowIso().slice(0, 7);
+    v.done();
+    return ok(scrapReport(db, p.workOrders.filter((w) => w.companyId === cid), month));
   }
 
   if (seg[1] !== 'work-orders') return null;
@@ -689,10 +793,15 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       const n = note();
       if (wo.status !== 'IN_PROGRESS' && wo.status !== 'COMPLETED') throw conflict('Only a work order in production or completed can be closed');
       if (wo.outputs.some((e) => e.status === 'PENDING')) throw conflict('Approve or reject the waiting production entries first');
+      const b = balanceOf(db, wo);
+      if (b.state === 'OVER_TOLERANCE' && !n) {
+        throw badRequest('Validation failed', { note: [`${b.unaccountedPct}% of the material (${b.unaccounted} ${b.unit}) isn’t accounted for, over the ${b.tolerance}% allowed: say why before closing`] });
+      }
       const c = calc(wo);
       const short = wo.quantity - c.produced - c.rejected;
       wo.status = 'CLOSED';
-      log(wo, me.id, short > 0 ? `Closed short: ${pcs(c.produced)} made of ${pcs(wo.quantity)}` : 'Closed', n);
+      const gap = b.state === 'OVER_TOLERANCE' ? ` with ${b.unaccounted} ${b.unit} (${b.unaccountedPct}%) of material unaccounted for` : '';
+      log(wo, me.id, (short > 0 ? `Closed short: ${pcs(c.produced)} made of ${pcs(wo.quantity)}` : 'Closed') + gap, n);
       return ok(expand(wo));
     }
     case 'cancel': {
@@ -714,6 +823,7 @@ function expandBom(db: Db, b: DbBom): Bom {
     scrap: b.scrap ? { product: productRef(db, b.scrap.productId), quantity: b.scrap.quantity } : null,
     operations: b.operations.map((o, i) => ({ ...o, code: `OP${(i + 1) * 10}` })),
     rmWarehouse: whRef(db, b.rmWarehouseId), fgWarehouse: whRef(db, b.fgWarehouseId), rejectWarehouse: whRef(db, b.rejectWarehouseId),
+    netWeight: b.netWeight ?? null, tolerance: b.tolerance ?? null,
     notes: b.notes, isActive: b.isActive, createdAt: b.createdAt, updatedAt: b.updatedAt,
   };
 }
@@ -739,6 +849,8 @@ function expandWo(db: WithProduction, w: DbWo): WorkOrder {
       };
     }),
     scrapProduct: w.scrapProductId ? productRef(db, w.scrapProductId) : null,
+    netWeight: w.netWeight ?? null,
+    balance: publicBalance(balanceOf(db, w)),
     operations: c.steps.map(({ o, input, canLog, canSend, status }) => ({
       id: o.id, code: o.code, name: o.name, workstation: o.workstation, minutes: o.minutes, outside: o.outside, jobWorker: o.jobWorker,
       input: F(input), good: F(o.good), rejected: F(o.rejected), sent: F(o.sent), canLog: F(Math.max(0, canLog)), canSend: F(Math.max(0, canSend)), status,
@@ -752,5 +864,28 @@ function expandWo(db: WithProduction, w: DbWo): WorkOrder {
     history: w.history.map((h) => ({ at: h.at, by: userName(db, h.byId), action: h.action, note: h.note })),
     createdBy: { id: w.createdById, firstName: creator?.firstName ?? '', lastName: creator?.lastName ?? '' },
     createdAt: w.createdAt, updatedAt: w.updatedAt,
+  };
+}
+
+/** Scrap from the production entries made in a month, against what the BOM expects, with each work order's material balance. */
+function scrapReport(db: WithProduction, orders: DbWo[], month: string): ScrapReport {
+  const rows = orders.flatMap((w) => {
+    const entries = w.outputs.filter((e) => e.status === 'APPROVED' && e.at.slice(0, 7) === month);
+    if (!entries.length || !w.scrapProductId) return [];
+    const pieces = entries.reduce((a, e) => a + e.good + e.rejected, 0);
+    const actual = entries.reduce((a, e) => a + e.scrap, 0);
+    const expected = w.scrapPerPiece ? times(w.scrapPerPiece, pieces) : 0;
+    const b = balanceOf(db, w);
+    return [{
+      workOrder: { id: w.id, number: w.number, status: w.status }, product: productRef(db, w.productId), unit: productRef(db, w.scrapProductId).unit,
+      pieces: F(pieces), expected: F(expected), actual: F(actual), difference: F(actual - expected),
+      balance: publicBalance(b),
+    }];
+  }).sort((a, b) => a.workOrder.number.localeCompare(b.workOrder.number));
+  const sum = (k: 'expected' | 'actual') => F(rows.reduce((a, r) => a + M(r[k]), 0));
+  return {
+    month, rows,
+    totals: { expected: sum('expected'), actual: sum('actual'), difference: F(rows.reduce((a, r) => a + M(r.difference), 0)) },
+    flagged: rows.filter((r) => r.balance.state === 'OVER_TOLERANCE' || r.balance.state === 'OVER_ISSUED').length,
   };
 }

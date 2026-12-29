@@ -40,7 +40,7 @@ describe('production (demo)', () => {
     expect(g.operations.map((o) => o.code)).toEqual(['OP10', 'OP20', 'OP30', 'OP40', 'OP50', 'OP60']);
     expect(g.operations[4]).toMatchObject({ outside: true, jobWorker: 'Sai Plating Works' });
     const wos = (await admin.workOrders()).items;
-    expect(wos.map((w) => w.status).sort()).toEqual(['COMPLETED', 'DRAFT', 'IN_PROGRESS', 'RELEASED']);
+    expect(wos.map((w) => w.status).sort()).toEqual(['CLOSED', 'COMPLETED', 'COMPLETED', 'DRAFT', 'IN_PROGRESS', 'RELEASED']);
     const running = wos.find((w) => w.status === 'IN_PROGRESS')!;
     expect(running.operations.map((o) => o.status)).toEqual(['DONE', 'DONE', 'READY', 'READY', 'AT_VENDOR', 'BLOCKED']);
     expect(running.materials[0]).toMatchObject({ issued: '36', perPiece: '0.18' });
@@ -55,6 +55,8 @@ describe('production (demo)', () => {
     expect((await failure(emp.workOrderAction(wo.id, 'issue', { pieces: '10' }))).message).toMatch(/Release/);
     wo = await admin.workOrderAction(wo.id, 'release');
     const hrBefore = Number(await onHand('HR-3.0'));
+    const stayBefore = Number(await onHand('STAY-MTG'));
+    const stayRejBefore = Number(await onHand('STAY-MTG', 'REJ'));
     wo = await emp.workOrderAction(wo.id, 'issue', { pieces: '10' });
     expect(Number(await onHand('HR-3.0'))).toBeCloseTo(hrBefore - 4.2, 3);
     const [op10, op20] = wo.operations;
@@ -71,12 +73,14 @@ describe('production (demo)', () => {
     // The employee's entry waits for approval (the demo company has it switched on).
     wo = await emp.workOrderAction(wo.id, 'output', { good: '9', rejected: '1', scrap: '0.5' });
     expect(wo.outputs[0].status).toBe('PENDING');
-    expect(await onHand('STAY-MTG')).toBe('0');
+    expect(Number(await onHand('STAY-MTG'))).toBe(stayBefore);
     expect((await failure(emp.decideOutput(wo.id, wo.outputs[0].id, 'approve'))).status).toBe(403);
     wo = await admin.decideOutput(wo.id, wo.outputs[0].id, 'approve');
     expect(wo.status).toBe('COMPLETED');
-    expect(await onHand('STAY-MTG')).toBe('9');
-    expect(await onHand('STAY-MTG', 'REJ')).toBe('1');
+    expect(Number(await onHand('STAY-MTG'))).toBe(stayBefore + 9);
+    expect(Number(await onHand('STAY-MTG', 'REJ'))).toBe(stayRejBefore + 1);
+    // 10 × 0.37 kg of parts + 0.5 kg scrap = the 4.2 kg issued.
+    expect(wo.balance).toMatchObject({ state: 'OK', used: '4.2', parts: '3.7', scrap: '0.5', unaccounted: '0' });
     wo = await admin.workOrderAction(wo.id, 'close');
     expect(wo.status).toBe('CLOSED');
   });
@@ -114,6 +118,36 @@ describe('production (demo)', () => {
     const again = await admin.workOrdersFromSales(so.id);
     expect(again.created).toEqual([]);
     expect((await admin.workOrders({ salesOrderId: so.id })).items).toHaveLength(3);
+  });
+
+  it('checks the material balance: parts and scrap against the material used', async () => {
+    const all = (await admin.workOrders({ search: 'STAY' })).items;
+    const light = all.find((w) => w.notes?.includes('scrap weighed light'))!;
+    // 40 pcs × 0.42 kg = 16.8 kg; 40 × 0.37 = 14.8 kg of parts; 1 kg scrap: 1 kg (5.9%) unaccounted.
+    expect(light.balance).toMatchObject({ state: 'OVER_TOLERANCE', used: '16.8', parts: '14.8', scrap: '1', unaccounted: '1', unaccountedPct: '6', tolerance: '5' });
+    const e = await failure(admin.workOrderAction(light.id, 'close'));
+    expect(e.fieldErrors.note[0]).toMatch(/6% of the material \(1 kg\) isn’t accounted for/);
+    const closed = await admin.workOrderAction(light.id, 'close', { note: 'Offcuts sold before weighing' });
+    expect(closed.status).toBe('CLOSED');
+    expect(closed.history.at(-1)!.action).toMatch(/1 kg \(6%\) of material unaccounted for/);
+
+    // An entry whose parts and scrap weigh more than the material issued is refused.
+    const stay = (await admin.boms({ search: 'STAY' })).items[0];
+    let wo = await admin.createWorkOrder({ productId: stay.product.id, quantity: '10' });
+    wo = await admin.workOrderAction(wo.id, 'release');
+    wo = await admin.workOrderAction(wo.id, 'issue', { pieces: '10' });
+    for (const o of wo.operations) wo = await admin.workOrderAction(wo.id, 'log', { stepId: o.id, good: '10' });
+    const over = await failure(admin.workOrderAction(wo.id, 'output', { good: '10', scrap: '0.6' }));
+    expect(over.fieldErrors.scrap[0]).toMatch(/Parts and scrap come to 4.3 kg, but only 4.2 kg of material was issued/);
+
+    // Pipe is counted in metres and scrap in kg: not compared.
+    const pipe = all.length && (await admin.workOrders({ search: 'PIPE-L' })).items[0];
+    expect(pipe && pipe.balance).toMatchObject({ state: 'NOT_CHECKED', reason: expect.stringMatching(/MS-PIPE-19 is counted in m/) });
+
+    const report = await admin.scrapReport(new Date().toISOString().slice(0, 7));
+    const light2 = report.rows.find((r) => r.workOrder.id === light.id)!;
+    expect(light2).toMatchObject({ pieces: '40', expected: '2', actual: '1', difference: '-1' });
+    expect(report.rows.length).toBeGreaterThanOrEqual(3);
   });
 
   it('keeps one active bill of materials per part and checks its lines', async () => {

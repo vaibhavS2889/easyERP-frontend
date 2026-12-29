@@ -2,7 +2,7 @@ import type { ApiClient } from './client';
 import type {
   Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
   Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings,
-  Bom, BomInput, ProductionSettings, WorkOrder, WorkOrderInput, WorkOrderStatus,
+  Bom, BomInput, ProductionSettings, ScrapReport, WorkOrder, WorkOrderInput, WorkOrderStatus,
 } from './types';
 
 type Paging = { page?: number; pageSize?: number };
@@ -83,6 +83,7 @@ export const endpoints = (c: ApiClient) => ({
   workOrdersFromSales: (salesOrderId: string) =>
     c.post<{ created: WorkOrder[]; skipped: { sku: string; reason: string }[] }>('/production/work-orders/from-sales', { salesOrderId }),
   /** release, issue, send, log, output, return, close or cancel. */
+  scrapReport: (month: string) => c.get<ScrapReport>('/production/scrap-report', { month }),
   workOrderAction: (id: string, action: string, b: object = {}) => c.post<WorkOrder>(`/production/work-orders/${id}/${action}`, b),
   decideOutput: (id: string, entryId: string, decision: 'approve' | 'reject', note?: string) =>
     c.post<WorkOrder>(`/production/work-orders/${id}/outputs/${entryId}/${decision}`, { note: note || null }),

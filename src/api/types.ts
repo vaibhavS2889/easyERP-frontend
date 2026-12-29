@@ -361,6 +361,10 @@ export interface Bom {
   rmWarehouse: WarehouseRef;
   fgWarehouse: WarehouseRef;
   rejectWarehouse: WarehouseRef;
+  /** Weight of one finished piece, in the scrap item's unit; turns on the material balance. Absent when the server doesn't support it. */
+  netWeight?: string | null;
+  /** Allowed gap in the material balance, in %; null uses the company's. */
+  tolerance?: string | null;
   notes: string | null;
   isActive: boolean;
   createdAt: string;
@@ -371,6 +375,8 @@ export interface BomInput {
   materials: { productId: string; quantity: string }[];
   scrapProductId?: string | null;
   scrapQuantity?: string | null;
+  netWeight?: string | null;
+  tolerance?: string | null;
   operations: { name: string; workstation?: string | null; minutes?: string | null; outside?: boolean; jobWorker?: string | null }[];
   rmWarehouseId: string;
   fgWarehouseId: string;
@@ -453,6 +459,9 @@ export interface WorkOrder {
   returnable: string;
   materials: WorkOrderMaterial[];
   scrapProduct: ProductRef | null;
+  netWeight?: string | null;
+  /** Absent when the server doesn't support the material balance. */
+  balance?: MaterialBalance;
   operations: WorkOrderOperation[];
   /** Good pieces in the finished-goods store. */
   produced: string;
@@ -474,4 +483,55 @@ export interface WorkOrderInput { productId: string; quantity: string; dueDate?:
 export interface ProductionSettings {
   /** Production entries wait for a manager or admin before stock moves. */
   approveOutput: boolean;
+  /** Allowed gap in the material balance, in %, for BOMs without their own. Absent when the server doesn't support it. */
+  scrapTolerance?: string;
+}
+
+/**
+ * Material balance of a work order, all in the scrap item's unit (e.g. kg). For the pieces in
+ * production entries so far: used = material for those pieces; parts = pieces × finished weight;
+ * unaccounted = used − parts − scrap.
+ * NOT_CHECKED: no scrap item or finished weight, or the material is in another unit (see reason).
+ * NOTHING_YET: no production entry yet. OVER_ISSUED: parts and scrap weigh more than all the material
+ * issued (the server refuses such an entry). OVER_TOLERANCE: unaccounted is above the tolerance;
+ * closing then needs a note.
+ */
+export type BalanceState = 'NOT_CHECKED' | 'NOTHING_YET' | 'OK' | 'OVER_TOLERANCE' | 'OVER_ISSUED';
+export interface MaterialBalance {
+  state: BalanceState;
+  reason: string | null;
+  unit: string;
+  /** Material issued to the work order, after returns. */
+  issued: string;
+  /** Issued for pieces not in a production entry yet. */
+  inProcess: string;
+  used: string;
+  /** Pieces (good + rejected) in production entries, waiting ones included. */
+  pieces: string;
+  parts: string;
+  scrap: string;
+  unaccounted: string;
+  unaccountedPct: string;
+  tolerance: string;
+}
+
+export interface ScrapReportRow {
+  workOrder: { id: string; number: string; status: WorkOrderStatus };
+  product: ProductRef;
+  unit: string;
+  /** Good + rejected pieces in the month's approved production entries. */
+  pieces: string;
+  /** Pieces × expected scrap per piece from the BOM. */
+  expected: string;
+  actual: string;
+  difference: string;
+  /** For the whole work order, not just the month. */
+  balance: MaterialBalance;
+}
+export interface ScrapReport {
+  month: string;
+  rows: ScrapReportRow[];
+  totals: { expected: string; actual: string; difference: string };
+  /** Rows whose material balance is over the tolerance or over what was issued. */
+  flagged: number;
 }

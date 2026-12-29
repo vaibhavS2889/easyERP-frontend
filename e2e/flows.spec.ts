@@ -79,3 +79,21 @@ test('create a purchase order and open it', async ({ page }) => {
   await expect(page.getByText('Something went wrong on this page')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('scrap report flags a material gap, and closing it needs a reason', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'admin');
+  await open(page, '/production?tab=scrap');
+  const row = page.locator('tbody tr', { hasText: 'WO-0006' });
+  await expect(row.getByText('Over the limit')).toBeVisible();
+  await row.getByRole('link', { name: 'WO-0006' }).click();
+  await expect(page.getByText('Material balance', { exact: true })).toBeVisible();
+  await page.locator('.next-step').getByRole('button', { name: 'Close' }).click();
+  const form = page.locator('.modal').last();
+  await expect(form.getByText('isn’t accounted for')).toBeVisible();
+  await form.getByLabel('Why?').fill('Offcuts sold before weighing');
+  await form.locator('button.btn.primary', { hasText: 'Close' }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByText('Closed with 1 kg (6%) of material unaccounted for')).toBeVisible();
+  expect(errors).toEqual([]);
+});

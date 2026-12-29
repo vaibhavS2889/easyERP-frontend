@@ -7,7 +7,7 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { all } from '../api/endpoints';
 import {
-  WORK_ORDER_STATUSES, type Bom, type BomInput, type Order, type StepStatus, type WorkOrder, type WorkOrderOperation, type WorkOrderStatus,
+  WORK_ORDER_STATUSES, type BalanceState, type Bom, type BomInput, type MaterialBalance, type Order, type StepStatus, type WorkOrder, type WorkOrderOperation, type WorkOrderStatus,
 } from '../api/types';
 import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tabs, useSubmit, type Tone } from '../components/ui';
 import { fmtDate, fmtDateTime, qty } from '../lib/format';
@@ -48,6 +48,18 @@ function Meter({ value, max, pending = 0 }: { value: number; max: number; pendin
   );
 }
 
+/** The material balance and scrap report need a server that knows about them: its settings carry a tolerance. */
+function useBalanceSupport() {
+  const s = useLoad((a) => a.productionSettings(), []);
+  return { supported: s.data ? s.data.scrapTolerance !== undefined : false, tolerance: s.data?.scrapTolerance ?? '5' };
+}
+
+const BALANCE: Record<BalanceState, [string, Tone]> = {
+  NOT_CHECKED: ['Not checked', 'neutral'], NOTHING_YET: ['Nothing to check yet', 'neutral'], OK: ['Within limit', 'good'],
+  OVER_TOLERANCE: ['Over the limit', 'warn'], OVER_ISSUED: ['More than issued', 'bad'],
+};
+const BalanceBadge = ({ b }: { b: MaterialBalance }) => <Badge tone={BALANCE[b.state][1]}>{BALANCE[b.state][0]}</Badge>;
+
 /** Shown only on the in-browser demo: on the live API, production is stored by the backend. */
 function DemoOnlyNote() {
   const { backend } = useSession();
@@ -61,7 +73,8 @@ export default function ProductionPage() {
   const { can, user } = useSession();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const tab = (['orders', 'boms', 'settings'] as const).find((t) => t === params.get('tab')) ?? 'orders';
+  const balance = useBalanceSupport();
+  const tab = (['orders', 'boms', 'scrap', 'settings'] as const).find((t) => t === params.get('tab')) ?? 'orders';
   return (
     <>
       <PageHeader title="Production" sub="Make parts from raw material: a bill of materials says what one piece needs and its steps; a work order makes the pieces, step by step, into stock.">
@@ -70,9 +83,14 @@ export default function ProductionPage() {
       </PageHeader>
       <DemoOnlyNote />
       <Tabs value={tab} onChange={(t) => setParams(t === 'orders' ? {} : { tab: t })}
-        tabs={[{ key: 'orders', label: 'Work orders' }, { key: 'boms', label: 'Bills of materials' }, ...(user?.role === 'ADMIN' ? [{ key: 'settings' as const, label: 'Settings' }] : [])]} />
+        tabs={[
+          { key: 'orders', label: 'Work orders' }, { key: 'boms', label: 'Bills of materials' },
+          ...(balance.supported ? [{ key: 'scrap' as const, label: 'Scrap report' }] : []),
+          ...(user?.role === 'ADMIN' ? [{ key: 'settings' as const, label: 'Settings' }] : []),
+        ]} />
       {tab === 'orders' && <WorkOrderList />}
       {tab === 'boms' && <BomList />}
+      {tab === 'scrap' && balance.supported && <ScrapReportTab />}
       {tab === 'settings' && <SettingsCard />}
       {tab === 'orders' && params.get('new') === '1' && <WorkOrderForm onClose={() => setParams({})} onSaved={(w) => navigate(`/production/${w.id}`)} />}
     </>
@@ -181,7 +199,7 @@ function BomList() {
         columns={[
           { key: 'c', label: 'Code', render: (b) => <span className="mono" style={{ whiteSpace: 'nowrap' }}>{b.code}</span> },
           { key: 'p', label: 'Part', render: (b) => <><ProductLink p={b.product} />{b.notes && <div className="muted small">{b.notes}</div>}</> },
-          { key: 'm', label: 'Per piece', render: (b) => <>{b.materials.map((m) => <div key={m.product.id} style={{ whiteSpace: 'nowrap' }}>{qty(m.quantity)} {m.product.unit} <span className="mono">{m.product.sku}</span></div>)}{b.scrap && <div className="muted small">scrap {qty(b.scrap.quantity)} {b.scrap.product.unit}</div>}</> },
+          { key: 'm', label: 'Per piece', render: (b) => <>{b.materials.map((m) => <div key={m.product.id} style={{ whiteSpace: 'nowrap' }}>{qty(m.quantity)} {m.product.unit} <span className="mono">{m.product.sku}</span></div>)}{b.scrap && <div className="muted small">scrap {qty(b.scrap.quantity)} {b.scrap.product.unit}</div>}{b.netWeight && <div className="muted small">finished {qty(b.netWeight)} {b.scrap?.product.unit ?? ''}</div>}</> },
           { key: 'o', label: 'Steps', render: (b) => <div className="op-chain">{b.operations.map((o) => <span key={o.id} className={o.outside ? 'op outside' : 'op'} title={o.outside ? `Job work: ${o.jobWorker}` : o.workstation ?? ''}>{o.code} {o.name}</span>)}{!b.operations.length && <span className="muted">None</span>}</div> },
           { key: 's', label: 'Stores', render: (b) => <span className="small">{b.rmWarehouse.code} → {b.fgWarehouse.code}<span className="muted"> · rejects {b.rejectWarehouse.code}</span></span> },
           { key: 'a', label: 'Status', render: (b) => <Badge tone={b.isActive ? 'good' : 'neutral'}>{b.isActive ? 'Active' : 'Inactive'}</Badge> },
@@ -205,6 +223,9 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
   const [materials, setMaterials] = useState(bom ? bom.materials.map((m) => ({ productId: m.product.id, quantity: m.quantity })) : [{ productId: '', quantity: '' }]);
   const [scrapProductId, setScrapProductId] = useState(bom?.scrap?.product.id ?? '');
   const [scrapQuantity, setScrapQuantity] = useState(bom?.scrap?.quantity ?? '');
+  const balance = useBalanceSupport();
+  const [netWeight, setNetWeight] = useState(bom?.netWeight ?? '');
+  const [tolerance, setTolerance] = useState(bom?.tolerance ?? '');
   const [steps, setSteps] = useState<DraftStep[]>(bom
     ? bom.operations.map((o) => ({ id: o.id, name: o.name, workstation: o.workstation ?? '', minutes: o.minutes ?? '', outside: o.outside, jobWorker: o.jobWorker ?? '' }))
     : [{ name: '', workstation: '', minutes: '', outside: false, jobWorker: '' }]);
@@ -222,6 +243,7 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
       materials: materials.filter((m) => m.productId || m.quantity),
       scrapProductId: scrapProductId || null,
       scrapQuantity: scrapProductId ? scrapQuantity || null : null,
+      ...(balance.supported ? { netWeight: scrapProductId ? netWeight || null : null, tolerance: tolerance || null } : {}),
       operations: steps.filter((s) => s.name.trim() || s.workstation.trim()).map((s) => ({
         ...(s.id ? { id: s.id } : {}), name: s.name.trim(), workstation: s.workstation.trim() || null, minutes: s.minutes || null, outside: s.outside, jobWorker: s.outside ? s.jobWorker.trim() || null : null,
       })),
@@ -280,6 +302,17 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
             <input type="number" min="0" step="any" value={scrapQuantity} onChange={(e) => setScrapQuantity(e.target.value)} disabled={!scrapProductId} />
           </Field>
         </div>
+        {balance.supported && <>
+          <div className="grid-2">
+            <Field label={`Finished weight per piece${scrapProductId ? ` (${unitOf(scrapProductId)})` : ''}`} error={fe.netWeight} hint="Weigh one good part. Turns on the material balance check">
+              <input type="number" min="0" step="any" value={netWeight} onChange={(e) => setNetWeight(e.target.value)} disabled={!scrapProductId} />
+            </Field>
+            <Field label="Allowed gap (%)" error={fe.tolerance} hint={`Material not accounted for, before a work order needs a reason to close. Empty: company’s ${balance.tolerance}%`}>
+              <input type="number" min="0" max="50" step="0.1" value={tolerance} onChange={(e) => setTolerance(e.target.value)} placeholder={balance.tolerance} disabled={!scrapProductId} />
+            </Field>
+          </div>
+          <BalancePreview materials={materials} unitOf={unitOf} scrapUnit={unitOf(scrapProductId)} scrap={scrapQuantity} net={netWeight} />
+        </>}
 
         <h4 className="form-section">Steps (routing)</h4>
         <div className="lines">
@@ -333,11 +366,31 @@ const listLabel = (k: string) => {
   return m[1] === 'materials' ? `Material ${Number(m[2]) + 1}` : `OP${(Number(m[2]) + 1) * 10}, ${({ name: 'name', jobWorker: 'job worker', minutes: 'minutes', workstation: 'workstation' } as Record<string, string>)[m[3]] ?? m[3]}`;
 };
 
+/** Per piece: material in = finished weight + expected scrap + what's left over. */
+function BalancePreview({ materials, unitOf, scrapUnit, scrap, net }: { materials: { productId: string; quantity: string }[]; unitOf: (id: string) => string; scrapUnit: string; scrap: string; net: string }) {
+  const used = materials.filter((m) => m.productId && n(m.quantity) > 0);
+  if (!scrapUnit || !n(net) || !used.length) return null;
+  const other = used.filter((m) => unitOf(m.productId) !== scrapUnit);
+  if (other.length) return <p className="note small">The material balance can’t be checked for this part: its material is counted in {unitOf(other[0].productId)} and scrap in {scrapUnit}.</p>;
+  const total = used.reduce((a, m) => a + n(m.quantity), 0);
+  const left = Math.round((total - n(net) - n(scrap || 0)) * 1000) / 1000;
+  return (
+    <p className={`note small${left < 0 ? ' bad' : ''}`}>
+      Per piece: {qty(round3(total))} {scrapUnit} of material = {qty(net)} finished + {qty(scrap || 0)} expected scrap
+      {left >= 0 ? <> + {qty(round3(left))} other loss ({qty(round3((left / total) * 100))}%)</> : <>. That’s {qty(round3(-left))} {scrapUnit} more than goes in: check the weights.</>}
+    </p>
+  );
+}
+
 function SettingsCard() {
   const { api, notify, fail } = useSession();
   const s = useLoad((a) => a.productionSettings(), []);
   const toggle = async (approveOutput: boolean) => {
     try { await api.updateProductionSettings({ approveOutput }); notify(approveOutput ? 'Production entries now need approval' : 'Production entries now go straight into stock'); s.reload(); } catch (e) { fail(e); }
+  };
+  const [tolerance, setTolerance] = useState<string | null>(null);
+  const saveTolerance = async () => {
+    try { await api.updateProductionSettings({ scrapTolerance: tolerance ?? '5' }); notify(`Allowed material gap set to ${tolerance}%`); setTolerance(null); s.reload(); } catch (e) { fail(e); }
   };
   return (
     <Card title="Production settings">
@@ -345,7 +398,86 @@ function SettingsCard() {
       {s.data && <>
         <label className="check"><input type="checkbox" checked={s.data.approveOutput} onChange={(e) => toggle(e.target.checked)} /> Production entries need a manager’s or admin’s approval before stock moves</label>
         <p className="muted small">When on, an employee’s production entry waits; good parts, rejects and scrap go into stock once a manager or admin approves it. Entries made by managers and admins go straight in.</p>
+        {s.data.scrapTolerance !== undefined && (
+          <Field label="Allowed material gap (%)" hint="For parts whose bill of materials has no limit of its own. Material for the pieces made, minus their finished weight and scrap: above this, a work order needs a reason to close">
+            <div className="row">
+              <input type="number" min="0" max="50" step="0.1" value={tolerance ?? s.data.scrapTolerance} onChange={(e) => setTolerance(e.target.value)} style={{ width: 100 }} />
+              {tolerance !== null && tolerance !== s.data.scrapTolerance && <button type="button" className="btn sm primary" onClick={saveTolerance}>Save</button>}
+            </div>
+          </Field>
+        )}
       </>}
+    </Card>
+  );
+}
+
+// ─── Scrap report ───
+
+const Stat = ({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) => (
+  <div className="stat"><div className="stat-label">{label}</div><div className={`stat-value ${tone ?? ''}`}>{value}</div></div>
+);
+
+function ScrapReportTab() {
+  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const r = useLoad((a) => a.scrapReport(month), [month]);
+  const rows = r.data?.rows ?? [];
+  const units = new Set(rows.map((x) => x.unit));
+  const u = units.size === 1 ? ` ${rows[0].unit}` : '';
+  const sign = (x: string) => `${n(x) > 0 ? '+' : ''}${qty(x)}`;
+  return (
+    <Card title="Scrap report" action={<input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />}>
+      <ErrorNote error={r.error} />
+      {r.data && <>
+        <div className="stats">
+          <Stat label="Expected scrap" value={`${qty(r.data.totals.expected)}${u}`} />
+          <Stat label="Actual scrap" value={`${qty(r.data.totals.actual)}${u}`} />
+          <Stat label="Difference" value={`${sign(r.data.totals.difference)}${u}`} tone={n(r.data.totals.difference) > 0 ? 'text-bad' : ''} />
+          <Stat label="Work orders to check" value={r.data.flagged} tone={r.data.flagged ? 'text-bad' : 'text-good'} />
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>Work order</th><th>Part</th><th className="num">Pieces</th><th className="num">Expected</th><th className="num">Actual</th><th className="num">Difference</th><th>Material balance (whole work order)</th></tr></thead>
+            <tbody>
+              {rows.map((x) => (
+                <tr key={x.workOrder.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}><Link className="link mono" to={`/production/${x.workOrder.id}`}>{x.workOrder.number}</Link> <WorkOrderBadge status={x.workOrder.status} /></td>
+                  <td><span className="mono">{x.product.sku}</span> <span className="muted small">{x.product.name}</span></td>
+                  <td className="num">{qty(x.pieces)}</td>
+                  <td className="num">{qty(x.expected)} {x.unit}</td>
+                  <td className="num">{qty(x.actual)} {x.unit}</td>
+                  <td className={`num ${n(x.difference) > 0 ? 'text-bad' : ''}`}>{sign(x.difference)}</td>
+                  <td><BalanceBadge b={x.balance} /> <span className="muted small">{x.balance.state === 'NOT_CHECKED' ? x.balance.reason : `${qty(x.balance.unaccounted)} ${x.balance.unit} unaccounted (${x.balance.unaccountedPct}%, limit ${x.balance.tolerance}%)`}</span></td>
+                </tr>
+              ))}
+              {!rows.length && <tr><td colSpan={7} className="empty">No approved production entries with scrap in this month.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <p className="muted small">Expected is the bill of materials’ scrap per piece × the pieces made. The material balance compares the material used for the pieces made with their finished weight plus scrap.</p>
+      </>}
+    </Card>
+  );
+}
+
+function BalanceCard({ wo }: { wo: WorkOrder }) {
+  const b = wo.balance;
+  if (!b) return null;
+  const bad = b.state === 'OVER_TOLERANCE' || b.state === 'OVER_ISSUED';
+  return (
+    <Card title="Material balance" action={<BalanceBadge b={b} />}>
+      {b.state === 'NOT_CHECKED' ? <p className="muted small">{b.reason}.</p> : (
+        <>
+          <dl className="kv-grid">
+            <dt>Issued</dt><dd>{qty(b.issued)} {b.unit}{n(b.inProcess) > 0 && <span className="muted small"> · {qty(b.inProcess)} still in process</span>}</dd>
+            <dt>Used for {pcs(b.pieces)}</dt><dd><strong>{qty(b.used)} {b.unit}</strong></dd>
+            <dt>Finished weight</dt><dd>{qty(b.parts)} {b.unit} <span className="muted small">{pcs(b.pieces)} × {qty(wo.netWeight ?? 0)}</span></dd>
+            <dt>Scrap</dt><dd>{qty(b.scrap)} {b.unit}</dd>
+            <dt>Not accounted for</dt><dd className={bad ? 'text-bad' : ''}>{qty(b.unaccounted)} {b.unit} ({b.unaccountedPct}%) <span className="muted small">limit {b.tolerance}%</span></dd>
+          </dl>
+          {b.state === 'OVER_TOLERANCE' && <p className="note small">More material is missing than allowed: check the scrap weight and the rejects. Closing this work order needs a reason.</p>}
+          {b.state === 'OVER_ISSUED' && <p className="note bad small">Parts and scrap weigh more than the material issued: an entry is wrong.</p>}
+        </>
+      )}
     </Card>
   );
 }
@@ -382,7 +514,7 @@ export function WorkOrderDetail() {
     else if (ready) next = <>{ready.code} {ready.name} is ready: {ready.outside && n(ready.canSend) > 0 ? `${pcs(ready.canSend)} to send to ${ready.jobWorker}` : `${pcs(ready.canLog)} to log`}. {ready.outside && n(ready.canSend) > 0 ? btn(`Send ${ready.code}`, { send: ready }) : btn(`Log ${ready.code}`, { log: ready })}</>;
     else if (pending.length) next = <>Waiting for a manager or admin to approve {pending[0].number}.</>;
     else if (n(wo.toIssue) > 0) next = <>Every issued piece is through. Material for {pcs(wo.toIssue)} is still to issue. {btn('Issue material', 'issue')}</>;
-  } else if (s === 'COMPLETED') next = can.manageProduction ? <>Every piece is accounted for. Close the work order. {btn('Close', 'close')}</> : <>Every piece is accounted for. A manager or admin closes it.</>;
+  } else if (s === 'COMPLETED') next = can.manageProduction ? <>Every piece is accounted for.{wo.balance?.state === 'OVER_TOLERANCE' && <span className="text-bad"> {qty(wo.balance.unaccounted)} {wo.balance.unit} of material isn’t accounted for: check it, and give the reason when closing.</span>} Close the work order. {btn('Close', 'close')}</> : <>Every piece is accounted for. A manager or admin closes it.</>;
   else if (s === 'CLOSED') next = <>Closed. Nothing left to do.</>;
   else next = <>Cancelled. Nothing left to do.</>;
 
@@ -498,6 +630,7 @@ export function WorkOrderDetail() {
             </div>
             {short.length > 0 && !['CLOSED', 'CANCELLED', 'COMPLETED'].includes(s) && <p className="small"><Link className="link" to="/purchase?new=1">Raise a purchase order</Link> or transfer stock to {wo.rmWarehouse.name}.</p>}
           </Card>
+          <BalanceCard wo={wo} />
           <Card title="History">
             <ul className="history">
               {[...wo.history].reverse().map((h, i) => (
@@ -660,6 +793,7 @@ function OutputForm({ wo, onClose, onSaved }: { wo: WorkOrder; onClose: () => vo
           <Field label="Rejected (pcs)" hint={steps ? `${qty(wo.rejectsLeft)} rejected at the steps` : undefined} error={fe.rejected}><input type="number" min="0" step="any" value={rejected} onChange={(e) => setRejected(e.target.value)} /></Field>
           {wo.scrapProduct && <Field label={`Scrap (${wo.scrapProduct.unit})`} hint="Weigh the offcuts" error={fe.scrap}><input type="number" min="0" step="any" value={scrap} onChange={(e) => setScrap(e.target.value)} /></Field>}
         </div>
+        <OutputBalance wo={wo} pieces={n(good || 0) + n(rejected || 0)} scrap={n(scrap || 0)} />
         <Field label="Note (optional)" error={fe.note}><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         {waits && <p className="note small">Your company wants these approved: stock moves once a manager or admin approves this entry.</p>}
         <ErrorNote error={general} />
@@ -672,6 +806,29 @@ function OutputForm({ wo, onClose, onSaved }: { wo: WorkOrder; onClose: () => vo
   );
 }
 
+/** What the material balance will be after this entry, so a wrong scrap weight shows before saving. */
+function OutputBalance({ wo, pieces, scrap }: { wo: WorkOrder; pieces: number; scrap: number }) {
+  const b = wo.balance;
+  if (!b || b.state === 'NOT_CHECKED' || !wo.netWeight || (!pieces && !scrap)) return null;
+  const perPiece = wo.materials.reduce((a, m) => a + n(m.perPiece), 0);
+  const p = n(b.pieces) + pieces;
+  const used = perPiece * p;
+  const parts = n(wo.netWeight) * p;
+  const out = parts + n(b.scrap) + scrap;
+  const gap = used - out;
+  const pct = used > 0 ? (gap / used) * 100 : 0;
+  const over = out > n(b.issued) + 1e-9;
+  const tone = over ? ' bad' : pct > n(b.tolerance) ? '' : ' good';
+  return (
+    <p className={`note small${tone}`}>
+      Material check: {pcs(round3(p))} used {qty(round3(used))} {b.unit}; finished weight {qty(round3(parts))} + scrap {qty(round3(n(b.scrap) + scrap))} = {qty(round3(out))} {b.unit}.{' '}
+      {over ? <strong>That’s more than the {qty(b.issued)} {b.unit} issued: check the scrap weight.</strong>
+        : pct > n(b.tolerance) ? <>{qty(round3(gap))} {b.unit} ({qty(round3(pct))}%) not accounted for, over the {b.tolerance}% limit: the work order will need a reason to close.</>
+        : <>{qty(round3(Math.max(0, gap)))} {b.unit} ({qty(round3(Math.max(0, pct)))}%) other loss, within the {b.tolerance}% limit.</>}
+    </p>
+  );
+}
+
 const PAST: Record<string, string> = { Approve: 'approved: stock updated', Reject: 'rejected', Release: 'released', Close: 'closed', 'Cancel work order': 'cancelled' };
 
 function NoteForm({ wo, what, onClose, onSaved }: { wo: WorkOrder; what: 'release' | 'close' | 'cancel' | { decide: 'approve' | 'reject'; entry: string }; onClose: () => void; onSaved: () => void }) {
@@ -679,16 +836,18 @@ function NoteForm({ wo, what, onClose, onSaved }: { wo: WorkOrder; what: 'releas
   const [note, setNote] = useState('');
   const entry = typeof what === 'object' ? wo.outputs.find((e) => e.id === what.entry) : undefined;
   const madeShort = n(wo.produced) + n(wo.rejected) < n(wo.quantity);
+  const gapOver = what === 'close' && wo.balance?.state === 'OVER_TOLERANCE';
   const [title, text, button] = typeof what === 'object'
     ? what.decide === 'approve'
       ? [`Approve ${entry?.number}`, `${pcs(entry?.good ?? 0)} good go into ${wo.fgWarehouse.name}${n(entry?.rejected ?? 0) ? `, ${pcs(entry!.rejected)} rejected` : ''}${n(entry?.scrap ?? 0) ? ` and ${qty(entry!.scrap)} ${wo.scrapProduct?.unit} scrap` : ''} into ${wo.rejectWarehouse.name}.`, 'Approve']
       : [`Reject ${entry?.number}`, 'Nothing moves into stock. Say why, so it can be entered again correctly.', 'Reject']
     : {
       release: ['Release to the shop floor', 'Material can then be issued and the steps logged.', 'Release'],
-      close: ['Close work order', madeShort ? `Only ${pcs(wo.produced)} of ${pcs(wo.quantity)} made. Closing stops the rest.${n(wo.returnable) ? ' Return unused material first if any is left.' : ''}` : 'Every piece is accounted for.', 'Close'],
+      close: ['Close work order', (madeShort ? `Only ${pcs(wo.produced)} of ${pcs(wo.quantity)} made. Closing stops the rest.${n(wo.returnable) ? ' Return unused material first if any is left.' : ''}` : 'Every piece is accounted for.')
+        + (gapOver ? ` But ${qty(wo.balance!.unaccounted)} ${wo.balance!.unit} of material (${wo.balance!.unaccountedPct}%) isn’t accounted for, over the ${wo.balance!.tolerance}% limit: say why.` : ''), 'Close'],
       cancel: ['Cancel work order', 'No material has been issued. Cancelling can’t be undone.', 'Cancel work order'],
     }[what];
-  const needsNote = typeof what === 'object' && what.decide === 'reject';
+  const needsNote = (typeof what === 'object' && what.decide === 'reject') || gapOver;
   const { busy, submit, fieldErrors: fe, general } = useSubmit(
     () => (typeof what === 'object' ? api.decideOutput(wo.id, what.entry, what.decide, note.trim()) : api.workOrderAction(wo.id, what, { note: note.trim() || null })),
     () => { notify(`${entry ? entry.number : wo.number} ${PAST[button]}`); onSaved(); },
@@ -701,7 +860,7 @@ function NoteForm({ wo, what, onClose, onSaved }: { wo: WorkOrder; what: 'releas
         <ErrorNote error={general} />
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Back</button>
-          <button className={what === 'cancel' || needsNote ? 'btn danger' : 'btn primary'} disabled={busy}>{busy ? 'Saving…' : button}</button>
+          <button className={what === 'cancel' || (typeof what === 'object' && what.decide === 'reject') ? 'btn danger' : 'btn primary'} disabled={busy}>{busy ? 'Saving…' : button}</button>
         </div>
       </form>
     </Modal>

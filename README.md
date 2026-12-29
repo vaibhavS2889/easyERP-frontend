@@ -103,6 +103,20 @@ Routes (the demo's copy is `src/api/mockProduction.ts`):
 - `POST /production/work-orders/:id/` + `release`, `issue`, `send`, `log`, `output`, `return`, `close`, `cancel`
 - `POST /production/work-orders/:id/outputs/:entryId/` + `approve`, `reject`
 
+### Scrap and the material balance (demo only so far)
+
+A BOM can carry the **finished weight per piece** (in the scrap item's unit, e.g. kg) and an **allowed gap** in % (empty: the company's, 5% by default, in Production → Settings). Each work order then checks, for the pieces in its production entries:
+
+`material used − (good + rejected) × finished weight − scrap = not accounted for`
+
+- An entry whose parts and scrap weigh more than all the material issued is refused.
+- A gap above the allowed % needs a reason to close the work order; the reason goes into its history.
+- It isn't checked when the material is in another unit than the scrap (e.g. pipe in metres).
+
+**Production → Scrap report** shows, for a month, expected scrap (BOM scrap × pieces) against actual, and each work order's balance.
+
+New on the API for this: `netWeight` and `tolerance` on BOMs, `scrapTolerance` in settings, `netWeight` and `balance` on work orders, and `GET /production/scrap-report?month=YYYY-MM`. The screens show these only when the server's settings include `scrapTolerance`, so the live site is unchanged until easyERP-backend adds them.
+
 Tests: `src/api/__tests__/production.test.ts`.
 
 ## Safety checks (keep old features working)
