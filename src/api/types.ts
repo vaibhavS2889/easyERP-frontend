@@ -16,9 +16,9 @@ export type ModuleName = 'inventory' | 'purchase' | 'sales' | 'production';
  */
 export const MODULES: { key: ModuleName; label: string; help: string; requires?: ModuleName; demoOnly?: boolean }[] = [
   { key: 'inventory', label: 'Inventory', help: 'Products, warehouses, stock and movements' },
-  { key: 'purchase', label: 'Purchase', help: 'Vendors, purchase orders, approvals, goods receipt, bills and payments', requires: 'inventory', demoOnly: true },
-  { key: 'sales', label: 'Sales', help: 'Customers, quotes, orders, delivery, GST invoices and payments', requires: 'inventory', demoOnly: true },
-  { key: 'production', label: 'Production', help: 'Bills of materials, routings, work orders, material issue, operations, job work, output, rejects and scrap', requires: 'inventory', demoOnly: true },
+  { key: 'purchase', label: 'Purchase', help: 'Vendors, purchase orders, approvals, goods receipt, bills and payments', requires: 'inventory' },
+  { key: 'sales', label: 'Sales', help: 'Customers, quotes, orders, delivery, GST invoices and payments', requires: 'inventory' },
+  { key: 'production', label: 'Production', help: 'Bills of materials, routings, work orders, material issue, operations, job work, output, rejects and scrap', requires: 'inventory' },
 ];
 
 export type DateFormat = 'DD/MM/YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD';

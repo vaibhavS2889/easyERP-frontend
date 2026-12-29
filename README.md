@@ -73,9 +73,9 @@ Changes go: feature branch → its Vercel preview (runs on the built-in demo dat
 
 Vercel builds this repository with `npm run build` and serves `dist/` (see `vercel.json`). `VITE_API_URL` in the Vercel project's environment variables connects the deployed site to the backend on Railway; the site's URL must be in the backend's `CORS_ORIGIN` (preview deployments' URLs are not, so previews can't sign in to the live API; use demo data there).
 
-## Purchase and sales (prototype)
+## Purchase and sales
 
-Purchase and Sales work end to end on the in-browser demo data only. They are company modules (`purchase`, `sales`, each needing `inventory`) that the platform owner switches on per company; the demo offers them, and the Demo Company has both. easyERP-backend doesn't serve them yet, so a live server's company form doesn't offer them and they stay under "Planned". The demo server's routes in `src/api/mockTrade.ts` are a proposal for the backend, in the same style as the inventory API:
+Purchase and Sales are company modules (`purchase`, `sales`, each needing `inventory`) that the platform owner switches on per company. easyERP-backend serves them, and the in-browser demo serves the same routes (`src/api/mockTrade.ts`), in the same style as the inventory API:
 
 - `GET/POST /purchase/vendors`, `PATCH /purchase/vendors/:id`, and the same under `/sales/customers`
 - `GET/POST /purchase/orders`, `GET/PATCH /purchase/orders/:id`, then `POST /purchase/orders/:id/` + `submit`, `approve`, `reject`, `receive`, `bill`, `payments`, `cancel`
@@ -84,9 +84,9 @@ Purchase and Sales work end to end on the in-browser demo data only. They are co
 
 Receiving and delivering post ordinary stock movements (Receipt / Issue) with the order number as the reference. Tests: `src/api/__tests__/trade.test.ts`.
 
-## Production (prototype)
+## Production
 
-Production also runs on the in-browser demo data only. It is a company module (`production`, needing `inventory`); the Demo Company has it, with sample data for an auto-parts maker that presses steel (kg) into parts (pcs). The flow:
+Production is a company module (`production`, needing `inventory`), served by easyERP-backend and by the in-browser demo. On the demo the Demo Company has it, with sample data for an auto-parts maker that presses steel (kg) into parts (pcs). The flow:
 
 1. **Bill of materials** per part: raw material per piece, expected scrap, the steps (OP10, OP20, …; a step can be outside job work, e.g. plating) and the stores (raw material, finished goods, rejects). One active BOM per part.
 2. **Work order**: make N pieces, by hand or with "Make with work orders" on a confirmed sales order (it covers what the order still needs, after stock and earlier work orders). Draft → released.
@@ -95,7 +95,7 @@ Production also runs on the in-browser demo data only. It is a company module (`
 5. **Production entry**: good parts into the finished-goods store; rejects and scrap into the reject store (Goods in). If the company switches approval on (Production → Settings), an employee's entry waits for a manager or admin.
 6. **Completed** when every piece is good or rejected, then closed.
 
-Routes proposed for the backend, in `src/api/mockProduction.ts`:
+Routes (the demo's copy is `src/api/mockProduction.ts`):
 
 - `GET/PATCH /production/settings`
 - `GET/POST /production/boms`, `GET/PATCH /production/boms/:id`
