@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "build:single": "tsc -b && vite build --mode single",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "check": "tsc -b && vitest run && playwright test"
   },
   "dependencies": {
     "libphonenumber-js": "^1.13.19",
@@ -17,6 +19,7 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",

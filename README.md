@@ -104,3 +104,16 @@ Routes proposed for the backend, in `src/api/mockProduction.ts`:
 - `POST /production/work-orders/:id/outputs/:entryId/` + `approve`, `reject`
 
 Tests: `src/api/__tests__/production.test.ts`.
+
+## Safety checks (keep old features working)
+
+Every change must pass these before it is merged into `staging` (which is live):
+
+| Check | Command | What it covers |
+| --- | --- | --- |
+| Type check | `npx tsc -b` | Code compiles |
+| Unit tests | `npx vitest run` | API contract, stock maths, purchase/sales, production |
+| Browser tests | `npm run e2e` | Builds the app, then signs in on demo data as each role and opens every menu page and detail page; creates a product, goods in/out, a sales quote and a purchase order |
+| All of it | `npm run check` | The three above |
+
+GitHub runs the same checks on every push and pull request (`.github/workflows/ci.yml`). The browser tests only use the in-browser demo data, never the live API. Add a test in `e2e/` whenever a flow is added, so the next change cannot break it silently.
