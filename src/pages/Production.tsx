@@ -48,8 +48,11 @@ function Meter({ value, max, pending = 0 }: { value: number; max: number; pendin
   );
 }
 
+/** Shown only on the in-browser demo: on the live API, production is stored by the backend. */
 function DemoOnlyNote() {
-  return <p className="note small">Prototype: production runs on the demo data in this browser. The backend doesn’t store it yet.</p>;
+  const { backend } = useSession();
+  if (backend.mode !== 'demo') return null;
+  return <p className="note small">Demo data: production entries here are kept in this browser only.</p>;
 }
 
 // ─── Main page: work orders, bills of materials, settings ───

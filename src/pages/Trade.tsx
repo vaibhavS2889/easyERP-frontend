@@ -100,8 +100,11 @@ export default function TradeList({ kind }: { kind: TradeKind }) {
   );
 }
 
+/** Shown only on the in-browser demo: on the live API, orders are stored by the backend. */
 function DemoOnlyNote() {
-  return <p className="note small">Prototype: purchase and sales run on the demo data in this browser. The backend doesn’t store them yet.</p>;
+  const { backend } = useSession();
+  if (backend.mode !== 'demo') return null;
+  return <p className="note small">Demo data: orders here are kept in this browser only.</p>;
 }
 
 function OrderList({ kind }: { kind: TradeKind }) {
@@ -592,7 +595,7 @@ function PaymentForm({ kind, order, due, onClose, onSaved }: { kind: TradeKind; 
 
 export function InvoicePrint() {
   const { id } = useParams();
-  const { company } = useSession();
+  const { company, backend } = useSession();
   const o = useLoad((a) => Promise.all([a.order('SALE', id!), a.tradeSettings()]), [id]);
   if (o.error) return <ErrorNote error={o.error} />;
   if (!o.data) return <p className="muted">Loading…</p>;
@@ -634,7 +637,7 @@ export function InvoicePrint() {
           </tbody>
         </table>
         <div className="row between invoice-foot">
-          <div className="muted small">Paid so far {money(ord.paid)}<br />Prototype invoice from the easyERP demo. Not a valid tax document.</div>
+          <div className="muted small">Paid so far {money(ord.paid)}{backend.mode === 'demo' && <><br />Sample invoice from the easyERP demo. Not a valid tax document.</>}</div>
           <TaxBox sub={Number(ord.document.subtotal)} tax={Number(ord.document.tax)} intra={intra} />
         </div>
       </article>

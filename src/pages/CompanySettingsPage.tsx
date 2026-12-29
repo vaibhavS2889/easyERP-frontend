@@ -44,6 +44,7 @@ function TradeSettingsCard() {
 }
 
 function TradeSettingsForm({ initial, save, notify }: { initial: TradeSettings; save: (b: TradeSettings) => Promise<TradeSettings>; notify: (t: string) => void }) {
+  const { backend } = useSession();
   const [s, setS] = useState(initial);
   const f = useSubmit(() => save(s), () => notify('Purchase and sales settings saved'));
   return (
@@ -58,7 +59,7 @@ function TradeSettingsForm({ initial, save, notify }: { initial: TradeSettings; 
         <ErrorNote error={f.general} />
         <div className="form-actions"><button className="btn primary" disabled={f.busy}>{f.busy ? 'Saving…' : 'Save'}</button></div>
       </form>
-      <p className="muted small">Prototype: kept with the demo data in this browser.</p>
+      {backend.mode === 'demo' && <p className="muted small">Demo data: kept in this browser only.</p>}
     </Card>
   );
 }
