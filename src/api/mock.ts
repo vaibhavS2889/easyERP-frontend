@@ -7,6 +7,7 @@
 import type { Request, Response, Transport } from './client';
 import { prepareProduction, productionRoutes } from './mockProduction';
 import { prepareTrade, tradeRoutes } from './mockTrade';
+import { checkPlainTransfer, defaultUnitId, prepareUnits, unitForWarehouse, unitRoutes } from './mockUnits';
 import {
   DATE_FORMATS, DEFAULT_SETTINGS, type Company, type CompanySettings, type DateFormat, type ModuleName, type Movement,
   type MovementType, type Product, type Role, type User, type Warehouse,
@@ -383,7 +384,8 @@ export class DemoServer {
   transport: Transport = async (req) => {
     if (this.persist) await new Promise((r) => setTimeout(r, 120)); // feel like a network call
     // Production seeds after trade: its sample sales order joins the trade data.
-    if ([prepareTrade(this.db), prepareProduction(this.db)].some(Boolean)) this.save();
+    // Units come last: the Demo Company's sample challans carry production's raw material.
+    if ([prepareTrade(this.db), prepareProduction(this.db), prepareUnits(this.db)].some(Boolean)) this.save();
     // Work on a copy: a request that fails half-way changes nothing, like a database transaction.
     const draft = structuredClone(this.db);
     try {
@@ -598,6 +600,8 @@ export class DemoServer {
       const cid = requireCompany();
       if (!myCompany()!.enabledModules.includes('inventory')) throw forbidden('The inventory module is not enabled for your company');
       const res = seg[1];
+      const units = unitRoutes(db, me, req, seg);
+      if (units) return units;
       if (res === 'products') return this.products(db, cid, req, seg, q, body, canManage, idParam);
       if (res === 'warehouses') return this.warehouses(db, cid, req, seg, q, body, canManage, idParam);
       if (res === 'stock' && method === 'GET' && seg[2] === 'low') return ok({ items: this.lowStock(db, cid) });
@@ -653,6 +657,7 @@ export class DemoServer {
         }
         if (method === 'POST' && seg.length === 2) {
           const input = this.movementBody(body);
+          if (input.type === 'TRANSFER') checkPlainTransfer(db, cid, input.fromWarehouseId, input.toWarehouseId);
           if (input.type === 'ADJUSTMENT' && me.role === 'EMPLOYEE') throw forbidden('Only admins and managers can adjust stock');
           return ok(this.expand(db, move(db, cid, me.id, input)), 201);
         }
@@ -863,7 +868,8 @@ export class DemoServer {
       const name = v.str('name', { min: 1, max: 200, optional: !create });
       const address = v.str('address', { max: 500, optional: true, nullable: true });
       const isActive = create ? undefined : v.bool('isActive');
-      return Object.fromEntries(Object.entries({ code, name, address, isActive }).filter(([, x]) => x !== undefined)) as Partial<Warehouse>;
+      const unitId = unitForWarehouse(db, cid, body.unitId === undefined ? undefined : (v.uuid('unitId', true) ?? null), v.errors);
+      return Object.fromEntries(Object.entries({ code, name, address, isActive, unitId }).filter(([, x]) => x !== undefined)) as Partial<Warehouse>;
     };
     const find = (id: string) => { const w = db.warehouses.find((x) => x.id === id && x.companyId === cid); if (!w) throw notFound('Warehouse not found'); return w; };
     const codeFree = (code: string, except?: string) => {
@@ -900,7 +906,7 @@ export class DemoServer {
       v.done();
       codeFree(f.code!);
       const t = nowIso();
-      const w: DbWarehouse = { id: uuid(), companyId: cid, code: f.code!, name: f.name!, address: f.address ?? null, isActive: true, createdAt: t, updatedAt: t };
+      const w: DbWarehouse = { id: uuid(), companyId: cid, code: f.code!, name: f.name!, address: f.address ?? null, isActive: true, unitId: f.unitId ?? defaultUnitId(db, cid) ?? null, createdAt: t, updatedAt: t };
       db.warehouses.push(w);
       return { status: 201, body: out(w) };
     }

@@ -4,6 +4,7 @@ import { Badge, Card, ErrorNote, Field, PageHeader, useSubmit } from '../compone
 import { useLoad, useSession } from '../session';
 import { INDIAN_STATES, type TradeSettings } from '../api/types';
 import { SettingsFields, moduleLabel } from './CompanyForms';
+import { UnitsCard } from './Units';
 
 /** A company admin's own company: name and settings. Modules are set by the platform owner. */
 export default function CompanySettingsPage() {
@@ -32,6 +33,7 @@ export default function CompanySettingsPage() {
           <p className="muted small">Modules are switched on by easyERP. Ask us to add one.</p>
         </Card>
         {can.trade && <TradeSettingsCard />}
+        {company!.enabledModules.includes('inventory') && <UnitsCard />}
       </div>
     </>
   );

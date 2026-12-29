@@ -12,7 +12,7 @@ import {
 import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tabs, useSubmit, type Tone } from '../components/ui';
 import { fmtDate, fmtDateTime, qty } from '../lib/format';
 import { useDebounced, useLoad, useSession } from '../session';
-import { ProductLink, useCatalog } from './shared';
+import { ProductLink, WarehouseOptions, useCatalog } from './shared';
 
 // ─── Words and colours ───
 
@@ -256,7 +256,7 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
   const whSelect = (value: string, set: (v: string) => void, fallback: string, label: string, err?: string[]) => (
     <Field label={label} error={err}>
       <select value={value || fallback} onChange={(e) => set(e.target.value)}>
-        {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
+        <WarehouseOptions warehouses={warehouses} />
       </select>
     </Field>
   );

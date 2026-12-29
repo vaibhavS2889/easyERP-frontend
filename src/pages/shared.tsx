@@ -1,7 +1,9 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { ApiError } from '../api/client';
 import { useLoad, useSession } from '../session';
 import { all } from '../api/endpoints';
-import type { Movement, MovementType, Product, Warehouse } from '../api/types';
+import type { Movement, MovementType, Product, Unit, Warehouse } from '../api/types';
 import { Badge, type Tone } from '../components/ui';
 import { qty } from '../lib/format';
 
@@ -53,3 +55,42 @@ export function useCatalog() {
 }
 
 export const userName = (u: { firstName: string; lastName: string }) => `${u.firstName} ${u.lastName}`;
+
+const UNITS_CHANGED = 'easyerp:units-changed';
+/** Tell every screen that shows units to load them again (the menu too). */
+export const unitsChanged = () => window.dispatchEvent(new Event(UNITS_CHANGED));
+
+/**
+ * The company's plants and units. `supported` is false when the server has no units route (404), so
+ * screens stay as they were; `enabled` is the company's "multiple units" setting.
+ */
+export function useUnits(active = true) {
+  const r = useLoad(async (api) => {
+    if (!active) return null;
+    try { return await api.units(); } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return null; throw e; }
+  }, [active]);
+  const { reload } = r;
+  useEffect(() => {
+    window.addEventListener(UNITS_CHANGED, reload);
+    return () => window.removeEventListener(UNITS_CHANGED, reload);
+  }, [reload]);
+  const items: Unit[] = r.data?.items ?? [];
+  return { supported: !!r.data, enabled: !!r.data?.enabled, items, loading: r.loading, error: r.error, reload };
+}
+
+/** "U1 · MAIN Main Warehouse" when the company works with units, else "MAIN · Main Warehouse". */
+export function whLabel(w: { code: string; name: string; unitId?: string | null }, units: { enabled: boolean; items: Unit[] }) {
+  const u = units.enabled && w.unitId ? units.items.find((x) => x.id === w.unitId) : undefined;
+  return u ? `${u.code} · ${w.code} ${w.name}` : `${w.code} · ${w.name}`;
+}
+
+/**
+ * <option>s for a warehouse picker, labelled with the unit when the company has units on.
+ * sameUnitAs: only warehouses in that warehouse's unit (a plain transfer can't cross units).
+ */
+export function WarehouseOptions({ warehouses, sameUnitAs }: { warehouses: { id: string; code: string; name: string; unitId?: string | null }[]; sameUnitAs?: string }) {
+  const units = useUnits();
+  const from = sameUnitAs ? warehouses.find((w) => w.id === sameUnitAs) : undefined;
+  const list = units.enabled && from ? warehouses.filter((w) => w.unitId === from.unitId) : warehouses;
+  return <>{list.map((w) => <option key={w.id} value={w.id}>{whLabel(w, units)}</option>)}</>;
+}

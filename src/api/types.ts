@@ -120,6 +120,8 @@ export interface ProductDetail extends Product {
 export interface Warehouse extends WarehouseRef {
   address: string | null;
   isActive: boolean;
+  /** The plant or unit it belongs to. Absent when the server doesn't know about units. */
+  unitId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -178,6 +180,7 @@ export interface WarehouseInput {
   code: string;
   name: string;
   address?: string | null;
+  unitId?: string;
   isActive?: boolean;
 }
 
@@ -534,4 +537,59 @@ export interface ScrapReport {
   totals: { expected: string; actual: string; difference: string };
   /** Rows whose material balance is over the tolerance or over what was issued. */
   flagged: number;
+}
+
+// ─── Plants and units (served by the in-browser demo only, until the backend adds it) ───
+
+/** A plant or unit: a group of warehouses at one site, with its own GSTIN for billing. Every company has a default one. */
+export interface Unit {
+  id: string;
+  code: string;
+  name: string;
+  address: string | null;
+  gstin: string | null;
+  isActive: boolean;
+  isDefault: boolean;
+  warehouseCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+export type UnitRef = Pick<Unit, 'id' | 'code' | 'name'>;
+export interface UnitInput { code: string; name: string; address?: string | null; gstin?: string | null; isActive?: boolean }
+/** enabled: the company works with more than one unit, so screens show them and stock moves between units by challan. */
+export interface UnitList { enabled: boolean; items: Unit[] }
+
+export interface UnitStockRow {
+  product: ProductRef;
+  total: string;
+  /** On unit transfers not received yet: left one unit, not in the other. */
+  inTransit: string;
+  units: { unit: UnitRef; quantity: string; warehouses: { warehouse: WarehouseRef; quantity: string }[] }[];
+}
+
+/** IN_TRANSIT: sent, stock out of the sending warehouse. RECEIVED_SHORT: less arrived than was sent. */
+export type UnitTransferStatus = 'IN_TRANSIT' | 'RECEIVED' | 'RECEIVED_SHORT' | 'CANCELLED';
+export interface UnitTransfer {
+  id: string;
+  number: string;
+  status: UnitTransferStatus;
+  fromUnit: UnitRef;
+  toUnit: UnitRef;
+  fromWarehouse: WarehouseRef;
+  toWarehouse: WarehouseRef;
+  lines: { product: ProductRef; quantity: string; received: string }[];
+  vehicle: string | null;
+  note: string | null;
+  createdBy: string;
+  createdAt: string;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionNote: string | null;
+}
+export interface UnitTransferInput {
+  fromWarehouseId: string;
+  toWarehouseId: string;
+  lines: { productId: string; quantity: string }[];
+  vehicle?: string | null;
+  note?: string | null;
 }

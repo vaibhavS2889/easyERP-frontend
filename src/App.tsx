@@ -17,8 +17,10 @@ import Profile from './pages/Profile';
 import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
+import UnitTransfers, { UnitTransferDetail } from './pages/UnitTransfers';
+import { useUnits } from './pages/shared';
 
-type Need = 'company' | 'owner' | 'inventory' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany';
+type Need = 'company' | 'owner' | 'inventory' | 'units' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany';
 const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
   { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
   { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
@@ -26,6 +28,7 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
   { path: '/movements', label: 'Movements', icon: '⇄', group: 'Inventory', need: 'inventory' },
   { path: '/products', label: 'Products', icon: '☰', group: 'Inventory', need: 'inventory' },
   { path: '/warehouses', label: 'Warehouses', icon: '⌂', group: 'Inventory', need: 'inventory' },
+  { path: '/transfers', label: 'Unit transfers', icon: '⇆', group: 'Inventory', need: 'units' },
   { path: '/purchase', label: 'Purchase', icon: '↙', group: 'Buy & sell', need: 'purchase' },
   { path: '/sales', label: 'Sales', icon: '↗', group: 'Buy & sell', need: 'sales' },
   { path: '/production', label: 'Production', icon: '⚒', group: 'Make', need: 'production' },
@@ -37,12 +40,14 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
 function Shell() {
   const { user, company, backend, logout, toasts, can } = useSession();
   const here = useLocation().pathname;
+  const units = useUnits(!!user && can.module.inventory);
   if (!user) return <><Login /><Toasts toasts={toasts} /></>;
 
   const has: Record<Need, boolean> = {
     company: !can.platformOwner,
     owner: can.platformOwner,
     inventory: can.module.inventory,
+    units: can.module.inventory && units.enabled,
     purchase: can.module.purchase,
     sales: can.module.sales,
     production: can.module.production,
@@ -106,6 +111,8 @@ function Shell() {
             <Route path="/products" element={inventory(<Products />)} />
             <Route path="/products/:id" element={inventory(<ProductDetail />)} />
             <Route path="/warehouses" element={inventory(<Warehouses />)} />
+            <Route path="/transfers" element={inventory(<UnitTransfers />)} />
+            <Route path="/transfers/:id" element={inventory(<UnitTransferDetail />)} />
             <Route path="/purchase" element={trade('purchase', <TradeList key="p" kind="PURCHASE" />)} />
             <Route path="/purchase/:id" element={trade('purchase', <OrderDetail key="p" kind="PURCHASE" />)} />
             <Route path="/sales" element={trade('sales', <TradeList key="s" kind="SALE" />)} />

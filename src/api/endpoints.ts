@@ -3,6 +3,7 @@ import type {
   Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
   Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings,
   Bom, BomInput, ProductionSettings, ScrapReport, WorkOrder, WorkOrderInput, WorkOrderStatus,
+  Unit, UnitInput, UnitList, UnitStockRow, UnitTransfer, UnitTransferInput, UnitTransferStatus,
 } from './types';
 
 type Paging = { page?: number; pageSize?: number };
@@ -47,6 +48,17 @@ export const endpoints = (c: ApiClient) => ({
 
   stock: (q: Paging & { productId?: string; warehouseId?: string; search?: string; includeZero?: boolean } = {}) =>
     c.get<Page<StockRow>>('/inventory/stock', { ...q, includeZero: bool(q.includeZero) }),
+  // Plants and units (in-browser demo only for now)
+  units: () => c.get<UnitList>('/inventory/units'),
+  setUnitsEnabled: (enabled: boolean) => c.patch<UnitList>('/inventory/units/settings', { enabled }),
+  createUnit: (b: UnitInput) => c.post<Unit>('/inventory/units', b),
+  updateUnit: (id: string, b: Partial<UnitInput>) => c.patch<Unit>(`/inventory/units/${id}`, b),
+  stockByUnit: (q: Paging & { search?: string } = {}) => c.get<Page<UnitStockRow>>('/inventory/stock/by-unit', q),
+  unitTransfers: (q: Paging & { status?: UnitTransferStatus; unitId?: string } = {}) => c.get<Page<UnitTransfer>>('/inventory/unit-transfers', q),
+  unitTransfer: (id: string) => c.get<UnitTransfer>(`/inventory/unit-transfers/${id}`),
+  createUnitTransfer: (b: UnitTransferInput) => c.post<UnitTransfer>('/inventory/unit-transfers', b),
+  receiveUnitTransfer: (id: string, b: { lines: { productId: string; received: string }[]; note?: string | null }) => c.post<UnitTransfer>(`/inventory/unit-transfers/${id}/receive`, b),
+  cancelUnitTransfer: (id: string, note: string) => c.post<UnitTransfer>(`/inventory/unit-transfers/${id}/cancel`, { note }),
   lowStock: () => c.get<{ items: LowStockRow[] }>('/inventory/stock/low'),
 
   movements: (q: Paging & { productId?: string; warehouseId?: string; type?: MovementType; from?: string; to?: string } = {}) =>

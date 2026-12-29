@@ -4,7 +4,7 @@ import { MOVEMENT_TYPES, type Movement, type MovementType, type NewMovement } fr
 import { ApiTable, ErrorNote, Field, Modal, PageHeader, useSubmit } from '../components/ui';
 import { dayEnd, dayStart, fmtDateTime, qty } from '../lib/format';
 import { useLoad, useSession } from '../session';
-import { MOVEMENT_LABEL, MovementBadge, MovementEffect, MovementReason, ProductLink, useCatalog, userName } from './shared';
+import { MOVEMENT_LABEL, MovementBadge, MovementEffect, MovementReason, ProductLink, WarehouseOptions, useCatalog, userName } from './shared';
 
 export default function Movements() {
   const [params, setParams] = useSearchParams();
@@ -58,7 +58,7 @@ export default function Movements() {
           </select>
           <select value={filter.warehouseId ?? ''} onChange={(e) => setFilter('warehouseId', e.target.value)} aria-label="Warehouse">
             <option value="">All warehouses</option>
-            {cat?.warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
+            <WarehouseOptions warehouses={cat?.warehouses ?? []} />
           </select>
           <label className="row gap small">From <input type="date" value={filter.from ?? ''} onChange={(e) => setFilter('from', e.target.value)} /></label>
           <label className="row gap small">To <input type="date" value={filter.to ?? ''} onChange={(e) => setFilter('to', e.target.value)} /></label>
@@ -181,14 +181,14 @@ export function MovementForm({ initial, onClose, onSaved }: {
             hint={productId && warehouseId ? onHandHint(warehouseId) : undefined}>
             <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
               <option value="">Select…</option>
-              {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
+              <WarehouseOptions warehouses={warehouses} />
             </select>
           </Field>
           {type === 'TRANSFER' ? (
             <Field label="To warehouse *" error={fe.toWarehouseId} hint={productId && toWarehouseId ? onHandHint(toWarehouseId) : undefined}>
               <select value={toWarehouseId} onChange={(e) => setToWarehouseId(e.target.value)} required>
                 <option value="">Select…</option>
-                {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
+                <WarehouseOptions warehouses={warehouses} sameUnitAs={warehouseId} />
               </select>
             </Field>
           ) : (

@@ -12,7 +12,7 @@ import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tab
 import { dayOf, fmtDate, fmtDateTime, money, qty } from '../lib/format';
 import { countryOptions, dialCode, splitMobile, type CountryCode } from '../lib/phone';
 import { useDebounced, useLoad, useSession } from '../session';
-import { ProductLink, useCatalog } from './shared';
+import { ProductLink, useCatalog, WarehouseOptions } from './shared';
 import { SalesOrderProduction } from './Production';
 
 // ─── Wording ───
@@ -207,7 +207,7 @@ function OrderForm({ kind, order, productId, change = false, onClose, onSaved }:
           </Field>
           <Field label={kind === 'PURCHASE' ? 'Deliver to warehouse *' : 'Ship from warehouse *'} error={fe.warehouseId}>
             <select value={wh} onChange={(e) => setWarehouseId(e.target.value)} required>
-              {warehouses.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+              <WarehouseOptions warehouses={warehouses} />
             </select>
           </Field>
           <Field label="Date *" error={fe.orderDate}><input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} required /></Field>
@@ -477,7 +477,7 @@ function GoodsForm({ kind, order, onClose, onSaved }: { kind: TradeKind; order: 
         <div className="row gap wrap" style={{ alignItems: 'flex-end' }}>
           <Field label={sale ? 'Send from warehouse' : 'Receive into warehouse'} hint={whId !== order.warehouse.id ? `The order says ${order.warehouse.name}` : undefined} error={fe.warehouseId}>
             <select value={whId} onChange={(e) => setWhId(e.target.value)} style={{ minWidth: 240 }}>
-              {warehouses.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+              <WarehouseOptions warehouses={warehouses} />
             </select>
           </Field>
           <p className="muted" style={{ flex: 1, minWidth: 240 }}>

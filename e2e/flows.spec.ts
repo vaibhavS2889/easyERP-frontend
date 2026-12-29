@@ -29,7 +29,7 @@ test('goods in is recorded and goods out cannot exceed stock', async ({ page }) 
   let form = page.locator('.modal').last();
   await form.getByRole('radio', { name: 'Goods in' }).click();
   await form.getByLabel('Product').selectOption({ label: 'WASH-M8 · Flat Washer M8' });
-  await form.getByLabel('Warehouse').selectOption({ label: 'MAIN · Main Warehouse' });
+  await form.getByLabel('Warehouse').selectOption({ label: 'U1 · MAIN Main Warehouse' });
   await form.getByLabel('Quantity').fill('10');
   await form.getByLabel('Reference').fill('E2E-IN-1');
   await form.getByRole('button', { name: 'Record goods in' }).click();
@@ -40,7 +40,7 @@ test('goods in is recorded and goods out cannot exceed stock', async ({ page }) 
   form = page.locator('.modal').last();
   await form.getByRole('radio', { name: 'Goods out' }).click();
   await form.getByLabel('Product').selectOption({ label: 'WASH-M8 · Flat Washer M8' });
-  await form.getByLabel('Warehouse').selectOption({ label: 'MAIN · Main Warehouse' });
+  await form.getByLabel('Warehouse').selectOption({ label: 'U1 · MAIN Main Warehouse' });
   await form.getByLabel('Quantity').fill('99999999');
   await form.getByRole('button', { name: /Record goods out/ }).click();
   await expect(form.locator('.note.bad')).toBeVisible();
@@ -95,5 +95,27 @@ test('scrap report flags a material gap, and closing it needs a reason', async (
   await form.locator('button.btn.primary', { hasText: 'Close' }).click();
   await expect(form).toBeHidden();
   await expect(page.getByText('Closed with 1 kg (6%) of material unaccounted for')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('send stock to another unit by challan and receive it there', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'manager');
+  await open(page, '/stock?tab=units');
+  await expect(page.locator('thead').getByText('U2', { exact: true })).toBeVisible();
+  await open(page, '/transfers?new=1');
+  const form = page.locator('.modal').last();
+  await form.getByLabel('From *').selectOption({ label: 'U1 · MAIN Main Warehouse' });
+  await form.getByLabel('To (another unit) *').selectOption({ label: 'U2 · U2-STORE Unit 2 store' });
+  await form.getByLabel('Item 1').selectOption({ label: 'BOLT-M8 · Hex Bolt M8 x 40mm' });
+  await form.getByLabel('Quantity 1').fill('10');
+  await form.getByRole('button', { name: 'Send' }).click();
+  await expect(page).toHaveURL(/#\/transfers\/[^/?]+$/);
+  await expect(page.getByText('In transit').first()).toBeVisible();
+  await page.locator('.next-step').getByRole('button', { name: 'Receive' }).click();
+  const rec = page.locator('.modal').last();
+  await rec.getByRole('button', { name: 'Confirm receipt' }).click();
+  await expect(rec).toBeHidden();
+  await expect(page.getByText('Received', { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });

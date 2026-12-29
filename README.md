@@ -119,6 +119,20 @@ New on the API for this: `netWeight` and `tolerance` on BOMs, `scrapTolerance` i
 
 Tests: `src/api/__tests__/production.test.ts`.
 
+## Plants and units (core inventory, demo only so far)
+
+Units are part of Inventory, not a separate module. Every company has a default unit and every warehouse belongs to one. An admin switches **Company settings → Plants and units → "We work from more than one plant or unit"**; while it's off, nothing changes on screen. When it's on:
+
+- Warehouses get a Unit, and every warehouse picker shows it ("U1 · MAIN Main Warehouse").
+- **Stock → By unit**: total per item, each unit's share, and what's in transit; click a row for the warehouses inside each unit.
+- **Unit transfers** (new menu item): a challan from a warehouse in one unit to another unit. Stock leaves at once and is in transit until the receiving unit confirms what arrived; a shortfall needs a note. Managers and admins can cancel a challan in transit, which puts the stock back.
+- A plain transfer movement between two units is refused, so stock can't skip the challan.
+- Each unit can carry its own address and GSTIN, for billing later.
+
+The demo company has three units, like the steel client: U1 Billing (MAIN, EAST, REJ), U2 Production (U2-STORE) and U3 New plant, plus two sample challans.
+
+Routes (the demo's copy is `src/api/mockUnits.ts`): `GET /inventory/units`, `PATCH /inventory/units/settings`, `POST /inventory/units`, `PATCH /inventory/units/:id`, `unitId` on warehouses, `GET /inventory/stock/by-unit`, `GET/POST /inventory/unit-transfers`, `GET /inventory/unit-transfers/:id`, `POST /inventory/unit-transfers/:id/receive|cancel`. The screens show units only when `GET /inventory/units` answers, so the live site is unchanged until easyERP-backend adds them. Tests: `src/api/__tests__/units.test.ts`.
+
 ## Safety checks (keep old features working)
 
 Every change must pass these before it is merged into `staging` (which is live):
