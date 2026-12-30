@@ -189,7 +189,7 @@ test('import items from the client’s own Excel, then the same file again chang
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download the rows not saved' }).click();
   expect((await download).suggestedFilename()).toBe('item-master-problems.csv');
-  await page.getByRole('button', { name: 'Check the file again' }).click();
+  await page.getByRole('button', { name: 'Compare this file again' }).click();
   await expect(stats).toContainText('No change2');
   await expect(page.getByRole('button', { name: 'Nothing to import' })).toBeDisabled();
   await open(page, '/products');

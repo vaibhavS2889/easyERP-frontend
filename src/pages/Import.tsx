@@ -162,7 +162,7 @@ export default function DataImport() {
         <Field label="Excel (.xlsx) or CSV file" hint="A Tally or Busy export, your item master, a party list: any sheet with a header row">
           <input type="file" accept=".xlsx,.csv,.tsv,.txt,.xls" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
         </Field>
-        {book && <p className="small">Reading <strong>{book.name}</strong>. Pick it again after changing it in Excel.</p>}
+        {book && <p className="small">Reading <strong>{book.name}</strong>. Changed it in Excel? Save it, then choose it again here.</p>}
         {book && <div className="row gap wrap" style={{ alignItems: 'flex-start' }}>
           {book.sheets.length > 1 && <Field label="Sheet">
             <select value={sheetIx} onChange={(e) => void start(target, book, Number(e.target.value))}>
@@ -244,7 +244,7 @@ export default function DataImport() {
         </Card>
       </>}
 
-      {results && <Card title="Done" action={<button type="button" className="btn" onClick={() => void start(target, book, sheetIx)}>Check the file again</button>}>
+      {results && <Card title="Done" action={<button type="button" className="btn" onClick={() => void start(target, book, sheetIx)}>Compare this file again</button>}>
         <p>{results.filter((x) => x.ok).length} saved · {results.filter((x) => !x.ok).length} not saved</p>
         {results.some((x) => !x.ok) && <>
           <table><tbody>
@@ -254,8 +254,8 @@ export default function DataImport() {
             <span className="muted small">Fix them in Excel and upload that file: the rows already saved won’t be added twice.</span></p>
         </>}
         <p className="muted small">See them in {target === 'products' ? <Link className="link" to="/products">Products</Link>
-          : target === 'stock' ? <Link className="link" to="/stock">Stock</Link>
-            : <Link className="link" to={target === 'customers' ? '/sales' : '/purchase'}>{t.label}</Link>}.</p>
+          : target === 'stock' ? <><Link className="link" to="/stock">Stock</Link> (each row is an adjustment in <Link className="link" to="/movements">Movements</Link>)</>
+            : <Link className="link" to={target === 'customers' ? '/sales?tab=parties' : '/purchase?tab=parties'}>{t.label}</Link>}.</p>
       </Card>}
     </>
   );
