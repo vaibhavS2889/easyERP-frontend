@@ -17,10 +17,11 @@ import Profile from './pages/Profile';
 import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
+import TallyExport from './pages/Accounts';
 import UnitTransfers, { UnitTransferDetail } from './pages/UnitTransfers';
 import { useUnits } from './pages/shared';
 
-type Need = 'company' | 'owner' | 'inventory' | 'units' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany';
+type Need = 'company' | 'owner' | 'inventory' | 'units' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany' | 'tally';
 const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
   { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
   { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
@@ -32,6 +33,7 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
   { path: '/purchase', label: 'Purchase', icon: '↙', group: 'Buy & sell', need: 'purchase' },
   { path: '/sales', label: 'Sales', icon: '↗', group: 'Buy & sell', need: 'sales' },
   { path: '/production', label: 'Production', icon: '⚒', group: 'Make', need: 'production' },
+  { path: '/accounts/tally', label: 'Tally export', icon: '₹', group: 'Accounts', need: 'tally' },
   { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
   { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
   { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
@@ -53,6 +55,7 @@ function Shell() {
     production: can.module.production,
     viewUsers: can.viewUsers,
     manageCompany: can.manageCompany,
+    tally: can.manageTrade,
   };
   const nav = NAV.filter((n) => !n.need || has[n.need]);
   const groups = [...new Set(nav.map((n) => n.group))];
@@ -120,6 +123,7 @@ function Shell() {
             <Route path="/sales/:id/invoice" element={trade('sales', <InvoicePrint />)} />
             <Route path="/production" element={can.module.production ? <ProductionPage /> : <Navigate to="/" replace />} />
             <Route path="/production/:id" element={can.module.production ? <WorkOrderDetail /> : <Navigate to="/" replace />} />
+            <Route path="/accounts/tally" element={guard(can.manageTrade, <TallyExport />)} />
             <Route path="/users" element={guard(can.viewUsers, <Users />)} />
             <Route path="/company" element={guard(can.manageCompany, <CompanySettingsPage />)} />
             <Route path="/profile" element={<Profile />} />

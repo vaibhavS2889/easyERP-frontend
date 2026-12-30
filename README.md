@@ -119,6 +119,17 @@ New on the API for this: `netWeight` and `tolerance` on BOMs, `scrapTolerance` i
 
 Tests: `src/api/__tests__/production.test.ts`.
 
+## Tally export (works on the live API too)
+
+**Accounts → Tally export** (admins and managers) turns sales invoices, vendor bills and the money received and paid into vouchers that TallyPrime or Tally.ERP 9 imports (Gateway of Tally → Import → Vouchers). Pick the dates and the voucher types; the page shows every voucher with its Tally entries before you download. **Day book (Excel)** gives the same vouchers as a CSV for the CA.
+
+- Sales: customer Dr, Sales Cr, Output CGST + SGST (same state) or Output IGST Cr. Purchase: Purchase and Input GST Dr, vendor Cr, with the vendor's bill number as reference.
+- Receipts and payments go through the Bank ledger and are adjusted against their invoice or bill (Agst Ref).
+- It can also create the customer and vendor ledgers (with GSTIN and state), and, for a new Tally company, the sales, purchase, GST and bank ledgers.
+- Ledger names are set on the page to match the company's Tally, and kept in the browser for now.
+
+It reads only what the API already serves (orders with their invoice or bill and payments), so it needs nothing new from easyERP-backend. Code: `src/lib/tally.ts`, `src/pages/Accounts.tsx`; tests: `src/api/__tests__/tally.test.ts`. Not yet tried against a real Tally install: test the first import on a copy of the Tally company.
+
 ## Plants and units (core inventory, demo only so far)
 
 Units are part of Inventory, not a separate module. Every company has a default unit and every warehouse belongs to one. An admin switches **Company settings → Plants and units → "We work from more than one plant or unit"**; while it's off, nothing changes on screen. When it's on:

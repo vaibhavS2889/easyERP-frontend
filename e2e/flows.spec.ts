@@ -119,3 +119,34 @@ test('send stock to another unit by challan and receive it there', async ({ page
   await expect(page.getByText('Received', { exact: true }).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('an invoice shows up in the Tally export and downloads as a Tally file', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'admin');
+  await open(page, '/sales');
+  await page.getByRole('cell', { name: 'Kumar Builders' }).first().click();
+  await expect(page).toHaveURL(/#\/sales\/[^/?]+$/);
+  await page.getByRole('button', { name: 'Deliver goods' }).first().click();
+  await page.locator('.modal').last().getByRole('button', { name: 'Deliver from stock' }).click();
+  await page.getByRole('button', { name: 'Raise invoice' }).first().click();
+  await page.locator('.modal').last().getByRole('button', { name: 'Raise invoice' }).click();
+  await expect(page.getByText('INV-0001').first()).toBeVisible();
+
+  await page.getByRole('link', { name: 'Tally export' }).click();
+  await expect(page.getByRole('heading', { name: 'Tally export' })).toBeVisible();
+  const row = page.locator('tr', { hasText: 'INV-0001' });
+  await expect(row).toContainText('Kumar Builders');
+  await expect(row).toContainText('Output CGST');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download for Tally' }).click()]);
+  expect(file.suggestedFilename()).toMatch(/^demo-tally-\d{4}-\d{2}-01-to-\d{4}-\d{2}-\d{2}\.xml$/);
+  const xml = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
+  expect(xml).toContain('<TALLYREQUEST>Import Data</TALLYREQUEST>');
+  expect(xml).toContain('<VOUCHERNUMBER>INV-0001</VOUCHERNUMBER>');
+  expect(errors).toEqual([]);
+});
+
+test('only managers and admins see the Tally export', async ({ page }) => {
+  await signIn(page, 'employee');
+  await expect(page.getByRole('link', { name: 'Dashboard' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Tally export' })).toHaveCount(0);
+});

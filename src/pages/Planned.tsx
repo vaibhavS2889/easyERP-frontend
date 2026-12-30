@@ -1,5 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { Card, PageHeader } from '../components/ui';
+import { useSession } from '../session';
 
 /** Release 1 modules from the sign-off document that the backend does not serve yet. */
 export const PLANNED: { key: string; label: string; icon: string; what: string }[] = [
@@ -15,11 +16,13 @@ export const PLANNED: { key: string; label: string; icon: string; what: string }
 export default function Planned() {
   const { key } = useParams();
   const m = PLANNED.find((p) => p.key === key) ?? PLANNED[0];
+  const { can } = useSession();
   return (
     <>
       <PageHeader title={m.label} sub="Planned for Release 1: not in the API yet." />
       <Card>
         <p>{m.what}</p>
+        {m.key === 'accounting' && can.manageTrade && <p className="note good">Ready now: <Link className="link" to="/accounts/tally">Tally export</Link> sends your invoices, bills and payments to Tally.</p>}
         <p className="muted">This screen will come to life once <span className="mono">easyERP-backend</span> adds a <span className="mono">src/modules/{m.key}</span> module. Until then, everything you see elsewhere in the app reads and writes the real API.</p>
         <div className="row gap wrap">
           <Link className="btn" to="/">Back to dashboard</Link>
