@@ -119,6 +119,17 @@ New on the API for this: `netWeight` and `tolerance` on BOMs, `scrapTolerance` i
 
 Tests: `src/api/__tests__/production.test.ts`.
 
+## Multi-level bills of materials (works on the live API too)
+
+A material that has an active bill of materials of its own is a part made in-house, so it is one level down. The frontend works all of this out from the BOMs, stock and work orders the API already serves (`src/lib/bom.ts`):
+
+- **Tree:** clicking a BOM in Production → Bills of materials shows every level, quantities for N pieces, and the total raw material to buy over all levels against the stock on hand. Assemblies show "2 levels" (or more) in the list.
+- **No loops:** the BOM form and the BOM import refuse a part that would contain itself (A → B → A).
+- **Work orders for in-house parts:** a work order for an assembly shows the parts made in-house it needs, net of the stock in its raw-material store and of work orders already made for it. One button makes work orders for the rest; they carry "For WO-0007 (BRKT-ASSY)" in their notes, which links them back.
+- **Revisions:** Revise copies a BOM into a new one with what changed. The new one becomes active, and the old one stays inactive for the work orders made with it, which keep their own copy of the materials. Revisions read as Rev A, B, C… by date; "Show old revisions" lists them.
+- **BOM import:** Admin → Import data → Bills of materials takes rows of (part, material, quantity per piece) from the client's sheet. A part whose BOM changed gets a new revision, keeping its steps and stores.
+- The in-browser demo has a two-level sample: BRKT-ASSY = 2 × GUSSET-IN-R + 1 × STAY-MTG (both pressed in-house) + 4 × BOLT-M8.
+
 ## Import data (works on the live API too)
 
 Admins and managers open **Admin → Import data** and upload the client's own Excel (.xlsx) or CSV as it is, with no template to copy into. It handles items, customers, vendors and opening stock.

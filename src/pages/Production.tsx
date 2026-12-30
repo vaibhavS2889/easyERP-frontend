@@ -13,6 +13,8 @@ import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tab
 import { fmtDate, fmtDateTime, qty } from '../lib/format';
 import { useDebounced, useLoad, useSession } from '../session';
 import { ProductLink, WarehouseOptions, useCatalog } from './shared';
+import { BomView, LevelsBadge, RevBadge, SubPartsCard, useAllBoms } from './ProductionBom';
+import { findLoop, indexBoms, revisions } from '../lib/bom';
 
 // ─── Words and colours ───
 
@@ -186,33 +188,44 @@ function BomList() {
   const { can } = useSession();
   const [params, setParams] = useSearchParams();
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<Bom | null>(null);
+  const [old, setOld] = useState(false);
+  const [viewing, setViewing] = useState<Bom | null>(null);
+  const [editing, setEditing] = useState<{ bom: Bom; mode: 'edit' | 'revise' } | null>(null);
   const q = useDebounced(search);
-  const list = useLoad((a) => a.boms({ search: q || undefined, pageSize: 100 }), [q]);
+  const list = useLoad((a) => a.boms({ search: q || undefined, isActive: old ? undefined : true, pageSize: 100 }), [q, old]);
+  const allBoms = useAllBoms();
+  const boms = allBoms.data ?? [];
   const close = () => { setEditing(null); if (params.get('new')) setParams({ tab: 'boms' }); };
   return (
     <>
       <ApiTable
         page={list.data} loading={list.loading} error={list.error} rowKey={(b) => b.id}
-        onRow={can.manageProduction ? setEditing : undefined} empty={q ? 'Nothing matches.' : 'No bills of materials yet.'}
-        tools={<input className="search" placeholder="Search part or code…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />}
+        onRow={setViewing} empty={q ? 'Nothing matches.' : 'No bills of materials yet.'}
+        tools={<>
+          <input className="search" placeholder="Search part or code…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
+          <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={old} onChange={(e) => setOld(e.target.checked)} /> Show old revisions</label>
+        </>}
         columns={[
-          { key: 'c', label: 'Code', render: (b) => <span className="mono" style={{ whiteSpace: 'nowrap' }}>{b.code}</span> },
-          { key: 'p', label: 'Part', render: (b) => <><ProductLink p={b.product} />{b.notes && <div className="muted small">{b.notes}</div>}</> },
-          { key: 'm', label: 'Per piece', render: (b) => <>{b.materials.map((m) => <div key={m.product.id} style={{ whiteSpace: 'nowrap' }}>{qty(m.quantity)} {m.product.unit} <span className="mono">{m.product.sku}</span></div>)}{b.scrap && <div className="muted small">scrap {qty(b.scrap.quantity)} {b.scrap.product.unit}</div>}{b.netWeight && <div className="muted small">finished {qty(b.netWeight)} {b.scrap?.product.unit ?? ''}</div>}</> },
+          { key: 'c', label: 'Code', render: (b) => <span className="mono" style={{ whiteSpace: 'nowrap' }}>{b.code}<RevBadge bom={b} boms={boms} /></span> },
+          { key: 'p', label: 'Part', render: (b) => <><ProductLink p={b.product} /> <LevelsBadge bom={b} boms={boms} />{b.notes && <div className="muted small">{b.notes}</div>}</> },
+          { key: 'm', label: 'Per piece', render: (b) => { const idx = indexBoms(boms); return <>{b.materials.map((m) => <div key={m.product.id} style={{ whiteSpace: 'nowrap' }}>{qty(m.quantity)} {m.product.unit} <span className="mono">{m.product.sku}</span>{idx.has(m.product.id) && <span className="muted small"> · made</span>}</div>)}{b.scrap && <div className="muted small">scrap {qty(b.scrap.quantity)} {b.scrap.product.unit}</div>}{b.netWeight && <div className="muted small">finished {qty(b.netWeight)} {b.scrap?.product.unit ?? ''}</div>}</>; } },
           { key: 'o', label: 'Steps', render: (b) => <div className="op-chain">{b.operations.map((o) => <span key={o.id} className={o.outside ? 'op outside' : 'op'} title={o.outside ? `Job work: ${o.jobWorker}` : o.workstation ?? ''}>{o.code} {o.name}</span>)}{!b.operations.length && <span className="muted">None</span>}</div> },
           { key: 's', label: 'Stores', render: (b) => <span className="small">{b.rmWarehouse.code} → {b.fgWarehouse.code}<span className="muted"> · rejects {b.rejectWarehouse.code}</span></span> },
-          { key: 'a', label: 'Status', render: (b) => <Badge tone={b.isActive ? 'good' : 'neutral'}>{b.isActive ? 'Active' : 'Inactive'}</Badge> },
+          { key: 'a', label: 'Status', render: (b) => <Badge tone={b.isActive ? 'good' : 'neutral'}>{b.isActive ? 'Active' : 'Old'}</Badge> },
         ]}
       />
-      {(editing || params.get('new') === '1') && <BomForm bom={editing ?? undefined} onClose={close} onSaved={() => { close(); list.reload(); }} />}
+      {viewing && !editing && <BomView bom={viewing} boms={boms.length ? boms : [viewing]} onClose={() => setViewing(null)}
+        onEdit={can.manageProduction ? () => setEditing({ bom: viewing, mode: 'edit' }) : undefined}
+        onRevise={can.manageProduction ? () => setEditing({ bom: viewing, mode: 'revise' }) : undefined} />}
+      {(editing || params.get('new') === '1') && <BomForm bom={editing?.bom} revise={editing?.mode === 'revise'} boms={boms} onClose={close}
+        onSaved={() => { close(); setViewing(null); list.reload(); allBoms.reload(); }} />}
     </>
   );
 }
 
 interface DraftStep { id?: string; name: string; workstation: string; minutes: string; outside: boolean; jobWorker: string }
 
-function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; onSaved: () => void }) {
+function BomForm({ bom, revise = false, boms, onClose, onSaved }: { bom?: Bom; revise?: boolean; boms: Bom[]; onClose: () => void; onSaved: () => void }) {
   const { api, notify } = useSession();
   const cat = useCatalog();
   const products = (cat.data?.products ?? []).filter((p) => p.isActive);
@@ -234,10 +247,16 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
   const [rej, setRej] = useState(bom?.rejectWarehouse.id ?? '');
   const [notes, setNotes] = useState(bom?.notes ?? '');
   const [active, setActive] = useState(bom?.isActive ?? true);
+  const [why, setWhy] = useState('');
+  const made = indexBoms(boms);
+  const skuOf = (id: string) => products.find((p) => p.id === id)?.sku ?? boms.find((b) => b.product.id === id)?.product.sku ?? '?';
+  const picked = materials.map((m) => m.productId).filter(Boolean);
+  const loop = productId ? findLoop(boms, productId, picked, skuOf, revise ? undefined : bom?.id) : null;
+  const nextRev = bom ? (() => { const r = revisions(boms).get(bom.id); const count = boms.filter((b) => b.product.id === bom.product.id).length; return r ? String.fromCharCode(65 + count) : 'B'; })() : '';
   const rejDefault = warehouses.find((w) => w.code === 'REJ')?.id ?? main;
   const setStep = (i: number, patch: Partial<DraftStep>) => setSteps(steps.map((s, j) => (j === i ? { ...s, ...patch } : s)));
   const moveStep = (i: number, d: -1 | 1) => { const next = [...steps]; [next[i], next[i + d]] = [next[i + d], next[i]]; setSteps(next); };
-  const { busy, submit, fieldErrors: fe, general } = useSubmit(() => {
+  const { busy, submit, fieldErrors: fe, general } = useSubmit(async () => {
     const body: BomInput = {
       productId,
       materials: materials.filter((m) => m.productId || m.quantity),
@@ -250,8 +269,19 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
       rmWarehouseId: rm || main, fgWarehouseId: fg || main, rejectWarehouseId: rej || rejDefault,
       notes: notes.trim() || null, isActive: active,
     };
+    if (loop) throw new Error(`${loop.join(' → ')}: a part can’t contain itself`);
+    if (revise && bom) {
+      // A revision is a new BOM; the old one is kept, inactive, for the work orders made with it.
+      const reason = why.trim();
+      if (!reason) throw new Error('Say what changed in this revision');
+      const note = `Revised from ${bom.code}: ${reason}${body.notes ? ` · ${body.notes}` : ''}`.slice(0, 1000);
+      const steps = body.operations.map(({ id: _id, ...o }: { id?: string } & BomInput['operations'][number]) => o);
+      const next = await api.createBom({ ...body, operations: steps, notes: note, isActive: false });
+      await api.updateBom(bom.id, { isActive: false });
+      try { return await api.updateBom(next.id, { isActive: true }); } catch (e) { await api.updateBom(bom.id, { isActive: true }).catch(() => undefined); throw e; }
+    }
     return bom ? api.updateBom(bom.id, body) : api.createBom(body);
-  }, (b) => { notify(bom ? `Saved ${b.code}` : `Created ${b.code}`); onSaved(); });
+  }, (b) => { notify(revise ? `${b.code} is now the current revision` : bom ? `Saved ${b.code}` : `Created ${b.code}`); onSaved(); });
   const listErrors = Object.entries(fe).filter(([k]) => /^(materials|operations)\./.test(k));
   const whSelect = (value: string, set: (v: string) => void, fallback: string, label: string, err?: string[]) => (
     <Field label={label} error={err}>
@@ -261,11 +291,15 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
     </Field>
   );
   return (
-    <Modal title={bom ? `Edit ${bom.code}` : 'New bill of materials'} onClose={onClose} wide>
+    <Modal title={revise && bom ? `Revise ${bom.code}: new Rev ${nextRev}` : bom ? `Edit ${bom.code}` : 'New bill of materials'} onClose={onClose} wide>
       <form onSubmit={submit}>
         <ErrorNote error={cat.error} />
+        {revise && bom && <>
+          <p className="note small">The new revision is used for new work orders. {bom.code} is kept as an old revision, and work orders already made with it don’t change.</p>
+          <Field label="What changes in this revision *" hint="e.g. Drawing rev 3: blank 0.40 kg"><input value={why} onChange={(e) => setWhy(e.target.value)} required autoFocus /></Field>
+        </>}
         <Field label="Part this makes *" error={fe.productId} hint="The finished part, in pieces">
-          <select value={productId} onChange={(e) => setProductId(e.target.value)} required autoFocus={!bom}>
+          <select value={productId} onChange={(e) => setProductId(e.target.value)} required autoFocus={!bom} disabled={revise}>
             <option value="">Select a part…</option>
             {products.map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
           </select>
@@ -280,7 +314,7 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
                 <tr key={i}>
                   <td><select value={m.productId} onChange={(e) => setMaterials(materials.map((x, j) => (j === i ? { ...x, productId: e.target.value } : x)))} aria-label={`Material ${i + 1}`}>
                     <option value="">Select a material…</option>
-                    {products.filter((p) => p.id !== productId).map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}</option>)}
+                    {products.filter((p) => p.id !== productId).map((p) => <option key={p.id} value={p.id}>{p.sku} · {p.name}{made.has(p.id) ? ` · made in-house (${made.get(p.id)!.code})` : ''}</option>)}
                   </select></td>
                   <td className="num"><input type="number" min="0" step="any" value={m.quantity} onChange={(e) => setMaterials(materials.map((x, j) => (j === i ? { ...x, quantity: e.target.value } : x)))} aria-label={`Quantity ${i + 1}`} /> <span className="muted small">{unitOf(m.productId)}</span></td>
                   <td>{materials.length > 1 && <button type="button" className="icon-btn" aria-label={`Remove material ${i + 1}`} onClick={() => setMaterials(materials.filter((_, j) => j !== i))}>×</button>}</td>
@@ -291,6 +325,8 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
           <div className="lines-foot"><button type="button" className="btn sm" onClick={() => setMaterials([...materials, { productId: '', quantity: '' }])}>+ Add material</button></div>
         </div>
         {fe.materials && <div className="note bad">{fe.materials[0]}</div>}
+        {loop && <div className="note bad">{loop.join(' → ')}: a part can’t contain itself. Take {skuOf(picked.find((id) => loop.includes(skuOf(id))) ?? '')} out, or change its own bill of materials.</div>}
+        {!loop && picked.some((id) => made.has(id)) && <p className="muted small">Parts marked “made in-house” have their own bill of materials, so this is an assembly: its work orders can make those parts first.</p>}
         <div className="grid-2">
           <Field label="Scrap item (optional)" error={fe.scrapProductId} hint="e.g. steel offcuts, sold by weight">
             <select value={scrapProductId} onChange={(e) => setScrapProductId(e.target.value)}>
@@ -350,11 +386,11 @@ function BomForm({ bom, onClose, onSaved }: { bom?: Bom; onClose: () => void; on
           {whSelect(rej, setRej, rejDefault, 'Put rejects and scrap into', fe.rejectWarehouseId)}
         </div>
         <Field label="Notes (optional)" hint="e.g. the buyer’s part name or drawing number" error={fe.notes}><input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (new work orders use it; one active per part)</label>
+        {!revise && <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active (new work orders use it; one active per part)</label>}
         <ErrorNote error={general} />
         <div className="form-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : bom ? 'Save changes' : 'Create'}</button>
+          <button className="btn primary" disabled={busy || !!loop}>{busy ? 'Saving…' : revise ? `Make Rev ${nextRev} current` : bom ? 'Save changes' : 'Create'}</button>
         </div>
       </form>
     </Modal>
@@ -568,6 +604,8 @@ export function WorkOrderDetail() {
               </table>
             </div>
           </Card>
+
+          <SubPartsCard wo={wo} onMade={() => w.reload()} />
 
           <Card title="Production entries">
             {wo.outputs.length ? (

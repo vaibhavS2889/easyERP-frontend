@@ -4,10 +4,10 @@
  * (units, states, GSTINs, numbers), and compares every row with what is already in easyERP, so the
  * same file can be imported again later to bring in only what changed.
  */
-import { INDIAN_STATES, type Party, type Product, type StockRow, type Warehouse } from '../api/types';
+import { INDIAN_STATES, type Bom, type Party, type Product, type StockRow, type Warehouse } from '../api/types';
 import { normalizeMobile } from './phone';
 
-export type Target = 'products' | 'customers' | 'vendors' | 'stock';
+export type Target = 'products' | 'customers' | 'vendors' | 'stock' | 'boms';
 export type Cell = string | number | boolean | Date | null | undefined;
 export type Grid = Cell[][];
 
@@ -51,6 +51,17 @@ export const TARGETS: Record<Target, { label: string; what: string; fields: Fiel
       { key: 'warehouse', label: 'Warehouse', kind: 'text', synonyms: ['warehouse', 'godown', 'location', 'store', 'stores', 'warehouse code', 'site'], hint: 'Code or name. Blank: the warehouse you pick' },
       { key: 'quantity', label: 'Quantity', required: true, kind: 'qty',
         synonyms: ['qty', 'quantity', 'stock', 'opening', 'opening qty', 'opening stock', 'opening balance', 'closing stock', 'closing qty', 'closing balance', 'balance', 'balance qty', 'on hand', 'physical stock', 'available'] },
+    ],
+  },
+  boms: {
+    label: 'Bills of materials', what: 'One row per part that goes in: the part it goes into, the part or material, and how much per piece. Parts that have their own rows become a level below',
+    fields: [
+      { key: 'parent', label: 'Part it goes into (SKU)', required: true, kind: 'code', max: 64,
+        synonyms: ['parent', 'parent code', 'parent item', 'parent part', 'parent sku', 'assembly', 'assembly code', 'assembly no', 'fg code', 'fg item', 'finished good', 'finished part', 'main part', 'bom of', 'product code', 'item code', 'part no'] },
+      { key: 'component', label: 'Part or material (SKU)', required: true, kind: 'code', max: 64,
+        synonyms: ['component', 'component code', 'child', 'child code', 'child part', 'child item', 'child sku', 'rm code', 'raw material', 'raw material code', 'material', 'material code', 'input', 'consumed item', 'sub part', 'sub assembly'] },
+      { key: 'quantity', label: 'Quantity per piece', required: true, kind: 'qty',
+        synonyms: ['qty', 'quantity', 'qty per', 'qty per piece', 'quantity per', 'per piece', 'qty pc', 'usage', 'consumption', 'gross weight', 'gross wt', 'input qty', 'required qty', 'bom qty'] },
     ],
   },
 };
@@ -139,6 +150,7 @@ export function pickSheet(sheets: { sheet: string; data: Grid }[], target: Targe
     customers: ['customer', 'customers', 'debtors', 'sundry debtors', 'buyers', 'clients'],
     vendors: ['vendor', 'vendors', 'supplier', 'suppliers', 'creditors', 'sundry creditors'],
     stock: ['stock', 'opening stock', 'closing stock', 'inventory', 'stock summary'],
+    boms: ['bom', 'boms', 'bill of materials', 'bills of materials', 'bom master', 'structure', 'product structure'],
   };
   const byName = sheets.findIndex((s) => names[target].includes(norm(s.sheet)));
   if (byName >= 0) return byName;
@@ -225,6 +237,7 @@ export interface PlanRow {
 export interface Existing {
   products?: Product[];
   parties?: Party[];
+  boms?: Bom[];
   warehouses?: Warehouse[];
   stock?: StockRow[];
 }
@@ -359,4 +372,87 @@ export function errorsCsv(headers: string[], rows: { line: number; cells: string
   const cell = (s: string) => (/[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   return [['Row', ...headers, 'Problem'], ...rows.map((r) => [String(r.line), ...headers.map((_, i) => r.cells[i] ?? ''), r.reason])]
     .map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+/**
+ * Bills of materials from rows of (part, material, quantity per piece): one plan row per part. A part
+ * with an active BOM is compared with it, so importing the same sheet again changes nothing; a changed
+ * list of materials becomes a new revision when saved. A material can be a part that has its own rows
+ * (or BOM), which makes it an assembly; a part that would contain itself is refused.
+ */
+export function buildBomPlan(rows: SourceRow[], mapping: Record<string, number>, existing: Existing): PlanRow[] {
+  const products = existing.products ?? [];
+  const bySku = new Map(products.map((p) => [p.sku.toUpperCase(), p]));
+  const active = new Map((existing.boms ?? []).filter((b) => b.isActive).map((b) => [b.product.id, b]));
+  const groups = new Map<string, { line: number; lines: number[]; cells: string[]; items: { sku: string; qty: string; line: number }[]; errors: string[] }>();
+  const order: string[] = [];
+  for (const r of rows) {
+    if (r.cells.every((c) => !c.trim())) continue;
+    const raw = (k: string) => (mapping[k] >= 0 ? (r.cells[mapping[k]] ?? '').trim() : '');
+    const parent = cleanCode(raw('parent')).value, comp = cleanCode(raw('component')).value;
+    const q = raw('quantity');
+    const key = parent || `#${r.line}`;
+    if (!groups.has(key)) { groups.set(key, { line: r.line, lines: [], cells: r.cells, items: [], errors: [] }); order.push(key); }
+    const g = groups.get(key)!;
+    g.lines.push(r.line);
+    if (!parent) { g.errors.push(`Row ${r.line}: the part it goes into is empty`); continue; }
+    if (!comp) { g.errors.push(`Row ${r.line}: the part or material is empty`); continue; }
+    const n = q ? cleanNumber(q, 3) : null;
+    if (n === null || Number(n) <= 0) { g.errors.push(`Row ${r.line}: quantity "${q}" isn't a number above 0`); continue; }
+    if (comp === parent) { g.errors.push(`Row ${r.line}: a part can't be made from itself`); continue; }
+    const dup = g.items.find((x) => x.sku === comp);
+    if (dup) { g.errors.push(`Row ${r.line}: ${comp} is already on row ${dup.line}`); continue; }
+    g.items.push({ sku: comp, qty: n, line: r.line });
+  }
+  // The materials each part will have after the import, to find loops across the sheet and easyERP.
+  const after = new Map<string, string[]>();
+  for (const b of active.values()) after.set(b.product.sku.toUpperCase(), b.materials.map((m) => m.product.sku.toUpperCase()));
+  for (const [k, g] of groups) if (!k.startsWith('#')) after.set(k, g.items.map((x) => x.sku));
+  const loopFrom = (start: string): string[] | null => {
+    const walk = (sku: string, path: string[]): string[] | null => {
+      for (const c of after.get(sku) ?? []) {
+        if (c === start) return [...path, c];
+        if (path.includes(c)) continue;
+        const hit = walk(c, [...path, c]);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    return walk(start, [start]);
+  };
+  const out: PlanRow[] = [];
+  for (const key of order) {
+    const g = groups.get(key)!;
+    const row: PlanRow = { line: g.line, action: 'create', data: {}, changes: [], errors: [...g.errors], notes: [], label: key.startsWith('#') ? '—' : key, cells: g.cells };
+    const part = bySku.get(key);
+    if (!key.startsWith('#')) {
+      if (!part) row.errors.push(`No item with code ${key}: import the items first`);
+      for (const it of g.items) if (!bySku.has(it.sku)) row.errors.push(`Row ${it.line}: no item with code ${it.sku}`);
+      const loop = loopFrom(key);
+      if (loop) row.errors.push(`${loop.join(' → ')}: a part can't contain itself`);
+    }
+    if (part) {
+      row.label = `${part.sku} · ${part.name}`;
+      row.data = { productId: part.id, materials: JSON.stringify(g.items.map((x) => ({ productId: bySku.get(x.sku)?.id ?? '', quantity: x.qty }))) };
+      const madeHere = g.items.filter((x) => groups.has(x.sku) || [...active.values()].some((b) => b.product.sku.toUpperCase() === x.sku));
+      if (madeHere.length) row.notes.push(`Assembly: ${madeHere.map((x) => x.sku).join(', ')} ${madeHere.length === 1 ? 'is' : 'are'} made in-house`);
+      const cur = active.get(part.id);
+      if (cur) {
+        row.id = cur.id;
+        const now = new Map(cur.materials.map((m) => [m.product.sku.toUpperCase(), m.quantity]));
+        for (const it of g.items) {
+          const was = now.get(it.sku);
+          if (was === undefined) row.changes.push({ field: it.sku, from: '—', to: it.qty });
+          else if (Number(was) !== Number(it.qty)) row.changes.push({ field: it.sku, from: was, to: it.qty });
+          now.delete(it.sku);
+        }
+        for (const [sku, was] of now) row.changes.push({ field: sku, from: was, to: 'taken out' });
+        row.action = row.changes.length ? 'update' : 'same';
+        if (row.changes.length) row.notes.push(`Saved as a new revision of ${cur.code}; its steps and stores are kept`);
+      } else row.notes.push(`${g.items.length} material${g.items.length === 1 ? '' : 's'} per piece${g.items.length ? `: ${g.items.map((x) => `${x.qty} ${x.sku}`).join(', ')}` : ''}`);
+    }
+    if (row.errors.length) row.action = 'error';
+    out.push(row);
+  }
+  return out;
 }

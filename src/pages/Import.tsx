@@ -5,7 +5,7 @@ import { all } from '../api/endpoints';
 import type { TradeKind } from '../api/types';
 import { Badge, Card, ErrorNote, Field, PageHeader, Stat } from '../components/ui';
 import {
-  TARGETS, buildPlan, cellText, counts, dataRows, errorsCsv, findHeaderRow, guessMapping, mappingToRemember, parseCsv, pickSheet,
+  TARGETS, buildBomPlan, buildPlan, cellText, counts, dataRows, errorsCsv, findHeaderRow, guessMapping, mappingToRemember, parseCsv, pickSheet,
   type Existing, type Grid, type PlanRow, type Target,
 } from '../lib/importer';
 import { useSession } from '../session';
@@ -31,7 +31,7 @@ async function readBook(file: File): Promise<Book> {
 export default function DataImport() {
   const { api, can, company, notify } = useSession();
   const offered = (Object.keys(TARGETS) as Target[]).filter((t) =>
-    t === 'customers' ? can.module.sales && can.manageTrade : t === 'vendors' ? can.module.purchase && can.manageTrade : can.manageInventory);
+    t === 'customers' ? can.module.sales && can.manageTrade : t === 'vendors' ? can.module.purchase && can.manageTrade : t === 'boms' ? can.manageProduction : can.manageInventory);
   const [target, setTarget] = useState<Target>(offered[0] ?? 'products');
   const [book, setBook] = useState<Book | null>(null);
   const [sheetIx, setSheetIx] = useState(0);
@@ -57,8 +57,9 @@ export default function DataImport() {
   /** What is in easyERP now, to compare each row with. */
   const loadExisting = async (t: Target) => {
     const ex: Existing = {};
-    if (t === 'products' || t === 'stock') ex.products = await all((q) => api.products(q), 1000);
-    if (t === 'stock') {
+    if (t === 'products' || t === 'stock' || t === 'boms') ex.products = await all((q) => api.products(q), 1000);
+    if (t === 'boms') ex.boms = await all((q) => api.boms(q), 1000);
+    if (t === 'stock' || t === 'boms') {
       ex.warehouses = await all((q) => api.warehouses(q), 100);
       ex.stock = await all((q) => api.stock({ ...q, includeZero: false }), 1000);
     }
@@ -78,7 +79,7 @@ export default function DataImport() {
     try {
       const ex = await loadExisting(t);
       setExisting(ex);
-      if (t === 'stock' && !defaultWh) setDefaultWh(ex.warehouses?.find((w) => w.isActive)?.id ?? '');
+      if ((t === 'stock' || t === 'boms') && !defaultWh) setDefaultWh((ex.warehouses?.find((w) => w.isActive && w.code === 'MAIN') ?? ex.warehouses?.find((w) => w.isActive))?.id ?? '');
     } catch (e) { setErr(e); setExisting(null); } finally { setBusy(null); }
   };
 
@@ -88,9 +89,12 @@ export default function DataImport() {
     try { const b = await readBook(file); if (!b.sheets.some((s) => s.data.length)) throw new Error('The file is empty.'); setBook(b); await start(target, b); } catch (e) { setBook(null); setErr(e); }
   };
 
-  const plan = useMemo(() => existing && book
-    ? buildPlan(target, dataRows(grid, headerRow), mapping, existing, { defaultWarehouseId: defaultWh || undefined, createOnly })
-    : [], [existing, book, grid, headerRow, mapping, target, defaultWh, createOnly]);
+  const plan = useMemo(() => {
+    if (!existing || !book) return [];
+    if (target !== 'boms') return buildPlan(target, dataRows(grid, headerRow), mapping, existing, { defaultWarehouseId: defaultWh || undefined, createOnly });
+    const p = buildBomPlan(dataRows(grid, headerRow), mapping, existing);
+    return createOnly ? p.map((r) => (r.action === 'update' ? { ...r, action: 'same' as const, notes: [...r.notes, 'Already there: left as it is'] } : r)) : p;
+  }, [existing, book, grid, headerRow, mapping, target, defaultWh, createOnly]);
   const c = counts(plan);
   const missing = TARGETS[target].fields.filter((f) => f.required && mapping[f.key] < 0 && !(f.key === 'state' && mapping.gstin >= 0));
   const shown = filter === 'all' ? plan : plan.filter((r) => r.action === filter);
@@ -123,6 +127,27 @@ export default function DataImport() {
     if (target === 'products') {
       const body = pick(['sku', 'name', 'description', 'category', 'unit', 'costPrice', 'salePrice', 'reorderLevel']);
       if (r.action === 'update') { delete body.sku; await api.updateProduct(r.id!, body); } else await api.createProduct(body as never);
+    } else if (target === 'boms') {
+      const materials = JSON.parse(d.materials!) as { productId: string; quantity: string }[];
+      const cur = existing?.boms?.find((b) => b.id === r.id);
+      if (!cur) {
+        const whs = existing?.warehouses ?? [];
+        const store = defaultWh || whs.find((w) => w.isActive)?.id || '';
+        const rej = whs.find((w) => w.isActive && w.code === 'REJ')?.id ?? store;
+        await api.createBom({ productId: d.productId!, materials, operations: [], rmWarehouseId: store, fgWarehouseId: store, rejectWarehouseId: rej, notes: `Imported from ${book?.name ?? 'a file'}`.slice(0, 1000) });
+      } else {
+        // A new revision with the new materials; steps, stores and scrap stay as they were.
+        const next = await api.createBom({
+          productId: d.productId!, materials,
+          scrapProductId: cur.scrap?.product.id ?? null, scrapQuantity: cur.scrap?.quantity ?? null,
+          ...(cur.netWeight !== undefined ? { netWeight: cur.netWeight, tolerance: cur.tolerance ?? null } : {}),
+          operations: cur.operations.map((o) => ({ name: o.name, workstation: o.workstation, minutes: o.minutes, outside: o.outside, jobWorker: o.jobWorker })),
+          rmWarehouseId: cur.rmWarehouse.id, fgWarehouseId: cur.fgWarehouse.id, rejectWarehouseId: cur.rejectWarehouse.id,
+          notes: `Revised from ${cur.code}: imported from ${book?.name ?? 'a file'}`.slice(0, 1000), isActive: false,
+        });
+        await api.updateBom(cur.id, { isActive: false });
+        try { await api.updateBom(next.id, { isActive: true }); } catch (e) { await api.updateBom(cur.id, { isActive: true }).catch(() => undefined); throw e; }
+      }
     } else if (target === 'stock') {
       await api.createMovement({ type: 'ADJUSTMENT', productId: d.productId!, warehouseId: d.warehouseId!, countedQuantity: d.quantity!, note: `Opening stock from ${book?.name ?? 'import'}, row ${r.line}`.slice(0, 1000) });
     } else {
@@ -189,7 +214,7 @@ export default function DataImport() {
               </select>
             </Field>
           ))}
-          {target === 'stock' && <Field label="Warehouse for rows without one">
+          {(target === 'stock' || target === 'boms') && <Field label={target === 'boms' ? 'Store for new bills of materials' : 'Warehouse for rows without one'} hint={target === 'boms' ? 'Material is taken from it and parts go into it; change it per BOM later' : undefined}>
             <select value={defaultWh} onChange={(e) => setDefaultWh(e.target.value)}>
               <option value="">—</option>
               {existing.warehouses?.filter((w) => w.isActive).map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
@@ -222,7 +247,7 @@ export default function DataImport() {
           </div>
           <div className="table-scroll">
             <table>
-              <thead><tr><th>Row</th><th>What happens</th><th>{target === 'stock' ? 'Item · warehouse' : 'Record'}</th><th>Details</th></tr></thead>
+              <thead><tr><th>Row</th><th>What happens</th><th>{target === 'stock' ? 'Item · warehouse' : target === 'boms' ? 'Part' : 'Record'}</th><th>Details</th></tr></thead>
               <tbody>
                 {shown.slice(0, 500).map((r) => (
                   <tr key={r.line}>
@@ -254,6 +279,7 @@ export default function DataImport() {
             <span className="muted small">Fix them in Excel and upload that file: the rows already saved won’t be added twice.</span></p>
         </>}
         <p className="muted small">See them in {target === 'products' ? <Link className="link" to="/products">Products</Link>
+          : target === 'boms' ? <Link className="link" to="/production?tab=boms">Production → Bills of materials</Link>
           : target === 'stock' ? <><Link className="link" to="/stock">Stock</Link> (each row is an adjustment in <Link className="link" to="/movements">Movements</Link>)</>
             : <Link className="link" to={target === 'customers' ? '/sales?tab=parties' : '/purchase?tab=parties'}>{t.label}</Link>}.</p>
       </Card>}

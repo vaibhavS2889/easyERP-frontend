@@ -69,6 +69,8 @@ export interface ProductionDb {
   settings: Record<string, ProductionSettings>;
   seq: Record<string, number>;
   seeded: string[];
+  /** Companies given the sample assembly (a part made from parts made in-house). */
+  assemblies?: string[];
 }
 type WithProduction = WithTrade & { production?: ProductionDb };
 type Me = { id: string; role: Role; companyId: string | null };
@@ -291,7 +293,46 @@ export function prepareProduction(db: WithProduction): boolean {
   for (const c of todo) seed(db, p, c.id);
   const old = p.boms.some((b) => b.netWeight === undefined) || p.workOrders.some((w) => w.netWeight === undefined);
   if (old) upgrade(db, p);
-  return todo.length > 0 || old;
+  p.assemblies ??= [];
+  const assy = db.companies.filter((c) => p.seeded.includes(c.id) && !p.assemblies!.includes(c.id));
+  for (const c of assy) seedAssembly(db, p, c.id);
+  return todo.length > 0 || old || assy.length > 0;
+}
+
+/** A two-level sample: the bracket assembly is welded from two gussets and a stay (both pressed in-house) and bought bolts. */
+function seedAssembly(db: WithProduction, p: ProductionDb, cid: string) {
+  p.assemblies!.push(cid);
+  const company = db.companies.find((c) => c.id === cid);
+  if (company?.code !== 'DEMO') return;
+  const sku = (s: string) => db.products.find((x) => x.companyId === cid && x.sku === s);
+  const gusset = sku('GUSSET-IN-R'), stay = sku('STAY-MTG');
+  const main = db.warehouses.find((w) => w.companyId === cid && w.code === 'MAIN');
+  const rej = db.warehouses.find((w) => w.companyId === cid && w.code === 'REJ') ?? main;
+  const admin = db.users.find((u) => u.companyId === cid && u.role === 'ADMIN');
+  if (!gusset || !stay || !main || !rej || !admin || sku('BRKT-ASSY')) return;
+  const at = nowIso();
+  const add = (s: string, name: string, category: string, unit: string, cost: string | null, sale: string | null, reorder: string) => {
+    const x = { id: uuid(), companyId: cid, sku: s, name, description: null, category, unit, costPrice: cost, salePrice: sale, reorderLevel: reorder, isActive: true, createdAt: at, updatedAt: at };
+    db.products.push(x);
+    return x;
+  };
+  // The demo already sells M8 bolts; the assembly uses the same item.
+  let bolt = sku('BOLT-M8');
+  if (!bolt) {
+    bolt = add('BOLT-M8', 'Hex bolt M8 x 25', 'Bought-out', 'pcs', '2.50', null, '1000');
+    move(db, cid, admin.id, { type: 'RECEIPT', productId: bolt.id, warehouseId: main.id, quantity: '2000', reference: 'OPENING-STOCK', note: 'Sample opening stock' });
+  }
+  const assy = add('BRKT-ASSY', 'Bracket assembly LH', 'Assemblies', 'pcs', '95', '160', '20');
+  const step = (name: string, workstation: string | null, minutes: string | null, jobWorker: string | null = null): DbStep =>
+    ({ id: uuid(), name, workstation, minutes, outside: !!jobWorker, jobWorker });
+  p.boms.push({
+    id: uuid(), companyId: cid, code: nextNumber(p, cid, 'BOM'), productId: assy.id,
+    materials: [{ productId: gusset.id, quantity: '2' }, { productId: stay.id, quantity: '1' }, { productId: bolt.id, quantity: '4' }],
+    scrap: null, netWeight: null, tolerance: null,
+    operations: [step('Welding', 'Welding bay 1', '2'), step('Powder coating', null, null, 'Shree Powder Coaters'), step('Final inspection', 'QC table', '0.5')],
+    rmWarehouseId: main.id, fgWarehouseId: main.id, rejectWarehouseId: rej.id,
+    notes: 'Two gussets and a stay, welded and coated', isActive: true, createdAt: at, updatedAt: at,
+  });
 }
 
 function seed(db: WithProduction, p: ProductionDb, cid: string) {

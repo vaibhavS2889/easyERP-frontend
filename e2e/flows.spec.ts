@@ -196,3 +196,39 @@ test('import items from the client’s own Excel, then the same file again chang
   await expect(page.getByText('XL-BRK-01')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('an assembly shows its tree, makes work orders for its in-house parts, and can be revised', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'admin');
+  await open(page, '/production?tab=boms');
+  await page.getByRole('cell', { name: /BRKT-ASSY/ }).click();
+  const view = page.locator('.modal').last();
+  await expect(view).toContainText('2 levels');
+  await view.getByLabel('For how many pieces').fill('10');
+  // 10 assemblies: 20 gussets of 0.18 kg CRCA each = 3.6 kg, 40 bolts.
+  await expect(view.getByRole('row', { name: /CRCA-1.6/ }).first()).toContainText('3.6');
+  await expect(view.getByRole('row', { name: /^BOLT-M8/ }).last()).toContainText('40');
+  await view.getByRole('button', { name: 'Revise' }).click();
+  const form = page.locator('.modal').last();
+  await form.getByLabel('What changes in this revision *').fill('Drawing rev 2: 6 bolts');
+  await form.getByLabel('Quantity 3').fill('6');
+  await form.getByRole('button', { name: 'Make Rev B current' }).click();
+  await expect(page.getByRole('row', { name: /BRKT-ASSY/ })).toContainText('Rev B');
+  await expect(page.getByRole('row', { name: /BRKT-ASSY/ })).toContainText('6 pcs BOLT-M8');
+
+  await open(page, '/production?new=1');
+  const wo = page.locator('.modal').last();
+  await wo.getByLabel('Part to make *').selectOption({ label: 'BRKT-ASSY · Bracket assembly LH' });
+  await wo.getByLabel('Quantity (pcs) *').fill('50');
+  await wo.getByRole('button', { name: 'Create draft' }).click();
+  const parts = page.locator('.card', { hasText: 'Parts made in-house' });
+  await expect(parts.getByRole('row', { name: /GUSSET-IN-R/ })).toContainText('100');
+  // The demo has 50 stays in stock already, so only the gussets are to make.
+  await expect(parts.getByRole('row', { name: /STAY-MTG/ })).toContainText('✓');
+  await parts.getByRole('button', { name: 'Make a work order for these' }).click();
+  await expect(parts).toContainText('Work orders for these parts');
+  await expect(parts.getByRole('link', { name: /^WO-/ })).toHaveCount(1);
+  await expect(parts.getByRole('row', { name: /GUSSET-IN-R/ })).toContainText('✓');
+  await expect(parts.getByRole('button', { name: /Make .* for these/ })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

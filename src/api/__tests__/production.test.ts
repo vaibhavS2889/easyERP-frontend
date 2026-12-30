@@ -35,8 +35,9 @@ describe('production (demo)', () => {
 
   it('seeds bills of materials and work orders in every stage', async () => {
     const boms = (await admin.boms()).items;
-    expect(boms.map((b) => b.product.sku)).toEqual(['GUSSET-IN-R', 'PIPE-L', 'STAY-MTG']);
-    const g = boms[0];
+    // The in-browser demo also has a sample assembly (BRKT-ASSY); the real server's seed doesn't.
+    expect(boms.map((b) => b.product.sku).filter((s) => s !== 'BRKT-ASSY')).toEqual(['GUSSET-IN-R', 'PIPE-L', 'STAY-MTG']);
+    const g = boms.find((b) => b.product.sku === 'GUSSET-IN-R')!;
     expect(g.operations.map((o) => o.code)).toEqual(['OP10', 'OP20', 'OP30', 'OP40', 'OP50', 'OP60']);
     expect(g.operations[4]).toMatchObject({ outside: true, jobWorker: 'Sai Plating Works' });
     const wos = (await admin.workOrders()).items;
