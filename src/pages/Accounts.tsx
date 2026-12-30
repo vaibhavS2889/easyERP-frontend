@@ -24,21 +24,24 @@ function useLedgers(companyId: string, companyName: string) {
     try { return JSON.parse(localStorage.getItem(storeKey(companyId)) ?? '{}'); } catch { return {}; }
   };
   const [tick, setTick] = useState(0);
+  // 'none' = this server has no such route (404); null = still loading.
   const r = useLoad(async (a) => {
-    try { return await a.tallyLedgers(); } catch (e) { if (e instanceof ApiError && e.status === 404) return null; throw e; }
+    try { return await a.tallyLedgers(); } catch (e) { if (e instanceof ApiError && e.status === 404) return 'none' as const; throw e; }
   }, [tick]);
-  const onServer = r.data !== null && !r.loading && !r.error;
-  const server = r.data;
-  const ledgers: TallyLedgers = server && server.updatedAt
+  const ready = r.data !== null;
+  const server = r.data && r.data !== 'none' ? r.data : null;
+  const onServer = !!server;
+  const ledgers: TallyLedgers = server?.updatedAt
     ? server
     : { company: server?.company ?? companyName, ...DEFAULT_LEDGERS, ...local() };
   const save = async (l: TallyLedgers) => {
-    if (r.data === null) { localStorage.setItem(storeKey(companyId), JSON.stringify(l)); setTick((t) => t + 1); return; }
+    if (!ready) throw new Error('Still loading the saved names: try again in a moment');
+    if (!server) { localStorage.setItem(storeKey(companyId), JSON.stringify(l)); setTick((t) => t + 1); return; }
     await api.updateTallyLedgers(l);
     localStorage.removeItem(storeKey(companyId));
     setTick((t) => t + 1);
   };
-  return { ledgers, save, onServer, saved: server?.updatedAt ? { at: server.updatedAt, by: server.updatedBy } : null, loading: r.loading, error: r.error };
+  return { ledgers, save, ready, onServer, saved: server?.updatedAt ? { at: server.updatedAt, by: server.updatedBy } : null, error: r.error };
 }
 
 function download(name: string, text: string, type: string) {
@@ -63,7 +66,7 @@ export default function TallyExport() {
   const [partyLedgers, setPartyLedgers] = useState(true);
   const [accountLedgers, setAccountLedgers] = useState(false);
   const [editing, setEditing] = useState(false);
-  const { ledgers, save, onServer, saved, error: ledgerError } = useLedgers(company?.id ?? 'none', company?.name ?? '');
+  const { ledgers, save, ready, onServer, saved, error: ledgerError } = useLedgers(company?.id ?? 'none', company?.name ?? '');
 
   const data = useLoad(async (api) => {
     const kinds = [...(can.module.sales ? ['SALE' as const] : []), ...(can.module.purchase ? ['PURCHASE' as const] : [])];
@@ -154,7 +157,7 @@ export default function TallyExport() {
       </>}
 
       <div className="grid-2">
-        <Card title="Tally ledger names" action={!editing && <button type="button" className="btn sm" onClick={() => setEditing(true)}>Change</button>}>
+        <Card title="Tally ledger names" action={!editing && <button type="button" className="btn sm" disabled={!ready} onClick={() => setEditing(true)}>Change</button>}>
           {editing
             ? <LedgerForm value={ledgers} onCancel={() => setEditing(false)} onSave={async (l) => { await save(l); setEditing(false); notify(onServer ? 'Ledger names saved for the company' : 'Ledger names saved in this browser'); }} />
             : <>
@@ -166,7 +169,7 @@ export default function TallyExport() {
                 </tbody>
               </table>
               <ErrorNote error={ledgerError} />
-              <p className="muted small">{onServer
+              <p className="muted small">{!ready ? 'Loading…' : onServer
                 ? (saved ? `Saved for everyone in the company · ${fmtDateTime(saved.at)}${saved.by ? ` by ${saved.by}` : ''}` : 'Tally’s usual names. Change them once, and everyone in the company uses them.')
                 : 'Kept in this browser until the server can save them for the company.'}</p>
             </>}
