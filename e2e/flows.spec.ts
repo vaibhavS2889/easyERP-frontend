@@ -152,3 +152,22 @@ test('only managers and admins see the Tally export', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Dashboard' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Tally export' })).toHaveCount(0);
 });
+
+test('Tally ledger names saved by an admin are used by a manager too', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'admin');
+  await open(page, '/accounts/tally');
+  const card = page.locator('.card', { hasText: 'Tally ledger names' });
+  await card.getByRole('button', { name: 'Change' }).click();
+  await card.getByLabel('Bank (receipts and payments) *').fill('HDFC Bank');
+  await card.getByRole('button', { name: 'Save' }).click();
+  await expect(card).toContainText('HDFC Bank');
+  await expect(card).toContainText('Saved for everyone in the company');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByLabel('Email').fill('manager@easyerp.local');
+  await page.getByLabel('Password').fill('Demo1234!');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await open(page, '/accounts/tally');
+  await expect(page.locator('.card', { hasText: 'Tally ledger names' })).toContainText('HDFC Bank');
+  expect(errors).toEqual([]);
+});

@@ -1,7 +1,7 @@
 import type { ApiClient } from './client';
 import type {
   Company, CompanyInput, CompanySettings, Me, NewCompanyInput, LowStockRow, Movement, MovementType, NewMovement, NewUserInput, Page, Product, ProductDetail, ProductInput,
-  Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings,
+  Role, StockRow, User, UserUpdate, Warehouse, WarehouseInput, Order, OrderInput, OrderStatus, Party, PartyInput, TradeKind, TradeSettings, TallyLedgerSettings,
   Bom, BomInput, ProductionSettings, ScrapReport, WorkOrder, WorkOrderInput, WorkOrderStatus,
   Unit, UnitInput, UnitList, UnitStockRow, UnitTransfer, UnitTransferInput, UnitTransferStatus,
 } from './types';
@@ -69,6 +69,8 @@ export const endpoints = (c: ApiClient) => ({
   // Purchase and sales (in-browser demo only for now)
   tradeSettings: () => c.get<TradeSettings>('/trade/settings'),
   updateTradeSettings: (b: Partial<TradeSettings>) => c.patch<TradeSettings>('/trade/settings', b),
+  tallyLedgers: () => c.get<TallyLedgerSettings>('/trade/tally-ledgers'),
+  updateTallyLedgers: (b: Partial<Omit<TallyLedgerSettings, 'updatedAt' | 'updatedBy'>>) => c.patch<TallyLedgerSettings>('/trade/tally-ledgers', b),
   parties: (k: TradeKind, q: Paging & { search?: string; isActive?: boolean } = {}) =>
     c.get<Page<Party>>(partyPath(k), { ...q, isActive: bool(q.isActive) }),
   createParty: (k: TradeKind, b: PartyInput) => c.post<Party>(partyPath(k), b),

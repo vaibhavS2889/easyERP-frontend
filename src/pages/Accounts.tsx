@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ApiError } from '../api/client';
 import { all } from '../api/endpoints';
 import type { Order, Party } from '../api/types';
 import { Badge, Card, ErrorNote, Field, PageHeader, Stat } from '../components/ui';
-import { dayOf, fmtDate, money } from '../lib/format';
+import { dayOf, fmtDate, fmtDateTime, money } from '../lib/format';
 import {
   DEFAULT_LEDGERS, LEDGER_LABELS, VOUCHER_TYPES, balanced, buildVouchers, nameClashes, rupees, toDayBookCsv, toTallyXml,
   type TallyLedgers, type VoucherType,
@@ -12,18 +13,32 @@ import { useLoad, useSession } from '../session';
 
 const storeKey = (companyId: string) => `easyerp:tally-ledgers:${companyId}`;
 
-/** Ledger names are kept in this browser for now: they are how this company's Tally names things. */
+/**
+ * The company's Tally ledger names. Saved on the server when it has GET/PATCH /trade/tally-ledgers, so
+ * everyone in the company uses the same names; on an older server (404) they stay in this browser.
+ * Names saved in this browser before the server had them are carried over on the next save.
+ */
 function useLedgers(companyId: string, companyName: string) {
-  const read = (): TallyLedgers => {
-    try {
-      return { company: companyName, ...DEFAULT_LEDGERS, ...JSON.parse(localStorage.getItem(storeKey(companyId)) ?? '{}') };
-    } catch {
-      return { company: companyName, ...DEFAULT_LEDGERS };
-    }
+  const { api } = useSession();
+  const local = (): Partial<TallyLedgers> => {
+    try { return JSON.parse(localStorage.getItem(storeKey(companyId)) ?? '{}'); } catch { return {}; }
   };
-  const [ledgers, setLedgers] = useState<TallyLedgers>(read);
-  const save = (l: TallyLedgers) => { localStorage.setItem(storeKey(companyId), JSON.stringify(l)); setLedgers(l); };
-  return { ledgers, save };
+  const [tick, setTick] = useState(0);
+  const r = useLoad(async (a) => {
+    try { return await a.tallyLedgers(); } catch (e) { if (e instanceof ApiError && e.status === 404) return null; throw e; }
+  }, [tick]);
+  const onServer = r.data !== null && !r.loading && !r.error;
+  const server = r.data;
+  const ledgers: TallyLedgers = server && server.updatedAt
+    ? server
+    : { company: server?.company ?? companyName, ...DEFAULT_LEDGERS, ...local() };
+  const save = async (l: TallyLedgers) => {
+    if (r.data === null) { localStorage.setItem(storeKey(companyId), JSON.stringify(l)); setTick((t) => t + 1); return; }
+    await api.updateTallyLedgers(l);
+    localStorage.removeItem(storeKey(companyId));
+    setTick((t) => t + 1);
+  };
+  return { ledgers, save, onServer, saved: server?.updatedAt ? { at: server.updatedAt, by: server.updatedBy } : null, loading: r.loading, error: r.error };
 }
 
 function download(name: string, text: string, type: string) {
@@ -48,7 +63,7 @@ export default function TallyExport() {
   const [partyLedgers, setPartyLedgers] = useState(true);
   const [accountLedgers, setAccountLedgers] = useState(false);
   const [editing, setEditing] = useState(false);
-  const { ledgers, save } = useLedgers(company?.id ?? 'none', company?.name ?? '');
+  const { ledgers, save, onServer, saved, error: ledgerError } = useLedgers(company?.id ?? 'none', company?.name ?? '');
 
   const data = useLoad(async (api) => {
     const kinds = [...(can.module.sales ? ['SALE' as const] : []), ...(can.module.purchase ? ['PURCHASE' as const] : [])];
@@ -141,7 +156,7 @@ export default function TallyExport() {
       <div className="grid-2">
         <Card title="Tally ledger names" action={!editing && <button type="button" className="btn sm" onClick={() => setEditing(true)}>Change</button>}>
           {editing
-            ? <LedgerForm value={ledgers} onCancel={() => setEditing(false)} onSave={(l) => { save(l); setEditing(false); notify('Ledger names saved'); }} />
+            ? <LedgerForm value={ledgers} onCancel={() => setEditing(false)} onSave={async (l) => { await save(l); setEditing(false); notify(onServer ? 'Ledger names saved for the company' : 'Ledger names saved in this browser'); }} />
             : <>
               <p className="muted small">Use the names exactly as they are in your Tally. Customers and vendors use their own names.</p>
               <table>
@@ -150,7 +165,10 @@ export default function TallyExport() {
                   {LEDGER_LABELS.map(([k, label]) => <tr key={k}><td className="muted">{label}</td><td>{ledgers[k]}</td></tr>)}
                 </tbody>
               </table>
-              <p className="muted small">Kept in this browser for now.</p>
+              <ErrorNote error={ledgerError} />
+              <p className="muted small">{onServer
+                ? (saved ? `Saved for everyone in the company · ${fmtDateTime(saved.at)}${saved.by ? ` by ${saved.by}` : ''}` : 'Tally’s usual names. Change them once, and everyone in the company uses them.')
+                : 'Kept in this browser until the server can save them for the company.'}</p>
             </>}
         </Card>
         <Card title="How to import into Tally">
@@ -166,11 +184,20 @@ export default function TallyExport() {
   );
 }
 
-function LedgerForm({ value, onSave, onCancel }: { value: TallyLedgers; onSave: (l: TallyLedgers) => void; onCancel: () => void }) {
+function LedgerForm({ value, onSave, onCancel }: { value: TallyLedgers; onSave: (l: TallyLedgers) => Promise<void>; onCancel: () => void }) {
   const [l, setL] = useState(value);
-  const empty = Object.values(l).some((x, i) => i > 0 && !String(x).trim());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const empty = LEDGER_LABELS.some(([k]) => !String(l[k] ?? '').trim());
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (!empty) onSave(Object.fromEntries(Object.entries(l).map(([k, v]) => [k, String(v).trim()])) as unknown as TallyLedgers); }}>
+    <form onSubmit={async (e) => {
+      e.preventDefault();
+      if (empty) return;
+      const keys = ['company', ...LEDGER_LABELS.map(([k]) => k)] as (keyof TallyLedgers)[];
+      setBusy(true); setErr(null);
+      try { await onSave(Object.fromEntries(keys.map((k) => [k, String(l[k] ?? '').trim()])) as unknown as TallyLedgers); } catch (x) { setErr(x); } finally { setBusy(false); }
+    }}>
+      <ErrorNote error={err} />
       <Field label="Tally company" hint="The company name as it is in Tally; blank imports into whichever company is open">
         <input value={l.company} onChange={(e) => setL({ ...l, company: e.target.value })} />
       </Field>
@@ -180,7 +207,7 @@ function LedgerForm({ value, onSave, onCancel }: { value: TallyLedgers; onSave: 
         ))}
       </div>
       <div className="row gap">
-        <button type="submit" className="btn primary" disabled={empty}>Save</button>
+        <button type="submit" className="btn primary" disabled={empty || busy}>{busy ? 'Saving…' : 'Save'}</button>
         <button type="button" className="btn" onClick={() => setL({ company: l.company, ...DEFAULT_LEDGERS })}>Reset to Tally defaults</button>
         <button type="button" className="btn" onClick={onCancel}>Cancel</button>
       </div>

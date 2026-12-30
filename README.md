@@ -126,9 +126,9 @@ Tests: `src/api/__tests__/production.test.ts`.
 - Sales: customer Dr, Sales Cr, Output CGST + SGST (same state) or Output IGST Cr. Purchase: Purchase and Input GST Dr, vendor Cr, with the vendor's bill number as reference.
 - Receipts and payments go through the Bank ledger and are adjusted against their invoice or bill (Agst Ref).
 - It can also create the customer and vendor ledgers (with GSTIN and state), and, for a new Tally company, the sales, purchase, GST and bank ledgers.
-- Ledger names are set on the page to match the company's Tally, and kept in the browser for now.
+- Ledger names are set on the page to match the company's Tally. With `GET/PATCH /trade/tally-ledgers` on the server (the demo has it) they are saved for the whole company; on a server without it (404) they stay in the browser, and are carried over on the first save once the server has it.
 
-It reads only what the API already serves (orders with their invoice or bill and payments), so it needs nothing new from easyERP-backend. Code: `src/lib/tally.ts`, `src/pages/Accounts.tsx`; tests: `src/api/__tests__/tally.test.ts`. Not yet tried against a real Tally install: test the first import on a copy of the Tally company.
+The export itself reads only what the API already serves (orders with their invoice or bill and payments); only saving ledger names for the company needs `/trade/tally-ledgers` from easyERP-backend. Code: `src/lib/tally.ts`, `src/pages/Accounts.tsx`; tests: `src/api/__tests__/tally.test.ts`. Not yet tried against a real Tally install: test the first import on a copy of the Tally company.
 
 ## Plants and units (core inventory, demo only so far)
 

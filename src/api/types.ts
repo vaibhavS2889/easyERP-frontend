@@ -329,6 +329,24 @@ export interface TradeSettings {
   gstState: string;
 }
 
+/** How this company's Tally names its ledgers, for the Tally export. `updatedAt` is null until someone saves them. */
+export interface TallyLedgerSettings {
+  /** The company's name in Tally; empty imports into whichever company is open. */
+  company: string;
+  sales: string;
+  purchase: string;
+  outCgst: string;
+  outSgst: string;
+  outIgst: string;
+  inCgst: string;
+  inSgst: string;
+  inIgst: string;
+  bank: string;
+  roundOff: string;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
 export const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh',
   'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',

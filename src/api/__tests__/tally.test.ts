@@ -63,6 +63,22 @@ describe('Tally export', () => {
     expect(nameClashes(v)).toEqual([]);
   });
 
+  it('keeps the Tally ledger names for the whole company', async () => {
+    const fresh = await admin.tallyLedgers();
+    expect(fresh).toMatchObject({ company: 'Demo Company', sales: 'Sales', outCgst: 'Output CGST', bank: 'Bank', updatedAt: null, updatedBy: null });
+    const ec = new ApiClient(server.transport, 't:employee');
+    await ec.login('employee@easyerp.local', 'Demo1234!');
+    const emp = endpoints(ec);
+    expect((await emp.tallyLedgers()).sales).toBe('Sales');
+    await expect(emp.updateTallyLedgers({ sales: 'Local Sales' })).rejects.toMatchObject({ status: 403 });
+    await expect(admin.updateTallyLedgers({ sales: '  ' })).rejects.toMatchObject({ status: 400 });
+    const saved = await admin.updateTallyLedgers({ sales: ' Sales GST 18% ', bank: 'HDFC Bank', company: 'Demo Co (2026-27)' });
+    expect(saved).toMatchObject({ sales: 'Sales GST 18%', bank: 'HDFC Bank', company: 'Demo Co (2026-27)', purchase: 'Purchase', updatedBy: 'System Admin' });
+    expect(saved.updatedAt).toBeTruthy();
+    expect(await emp.tallyLedgers()).toEqual(saved);
+    await admin.updateTallyLedgers({ ...DEFAULT_LEDGERS, company: 'Demo Company' });
+  });
+
   it('keeps to the period and the voucher types asked for', () => {
     expect(buildVouchers(orders, L, '2026-12-22', '2026-12-31').map((x) => x.type)).toEqual(['Sales', 'Receipt']);
     expect(buildVouchers(orders, L, '2026-12-01', '2026-12-31', ['Purchase']).map((x) => x.type)).toEqual(['Purchase']);

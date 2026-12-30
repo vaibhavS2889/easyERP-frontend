@@ -12,9 +12,10 @@
  */
 import type { Request, Response } from './client';
 import {
-  GST_RATES, INDIAN_STATES, type Order, type OrderStatus, type Party, type PartyKind, type Role, type TradeKind, type TradeSettings,
+  GST_RATES, INDIAN_STATES, type Order, type OrderStatus, type Party, type PartyKind, type Role, type TradeKind, type TradeSettings, type TallyLedgerSettings,
 } from './types';
 import { MOBILE_HINT, normalizeMobile } from '../lib/phone';
+import { DEFAULT_LEDGERS } from '../lib/tally';
 import { HttpError, V, badRequest, conflict, contains, forbidden, fromMilli, move, norm, notFound, nowIso, paginate, toMilli, uuid, type Db } from './mock';
 
 export interface DbParty extends Party { companyId: string }
@@ -36,6 +37,8 @@ export interface TradeDb {
   settings: Record<string, TradeSettings>;
   seq: Record<string, number>;
   seeded: string[];
+  /** Tally ledger names per company, once someone saved them. */
+  tally?: Record<string, Omit<TallyLedgerSettings, 'company'> & { company: string }>;
 }
 export type WithTrade = Db & { trade?: TradeDb };
 
@@ -136,6 +139,24 @@ export function tradeRoutes(db: WithTrade, me: { id: string; role: Role; company
   const needStaff = (what: string) => { if (!staff) throw forbidden(`Only admins and managers can ${what}`); };
   const idOf = (s: string) => { const v = new V({ id: s }); const id = v.uuid('id'); v.done(); return id!; };
   const { method } = req;
+
+  if (area === 'trade' && seg[1] === 'tally-ledgers' && seg.length === 2) {
+    t.tally ??= {};
+    const current = (): TallyLedgerSettings => t.tally![cid] ?? { company: company.name, ...DEFAULT_LEDGERS, updatedAt: null, updatedBy: null };
+    if (method === 'GET') return ok(current());
+    if (method === 'PATCH') {
+      needStaff('change Tally ledger names');
+      const v = new V(body);
+      const next: Record<string, string | null | undefined> = { company: v.str('company', { max: 200, optional: true }) };
+      for (const k of Object.keys(DEFAULT_LEDGERS)) next[k] = v.str(k, { min: 1, max: 100, optional: true });
+      v.done();
+      const changes = Object.fromEntries(Object.entries(next).filter(([, x]) => x !== undefined));
+      if (!Object.keys(changes).length) throw badRequest('Validation failed', {});
+      const by = db.users.find((u) => u.id === me.id);
+      t.tally[cid] = { ...current(), ...(changes as Partial<TallyLedgerSettings>), updatedAt: nowIso(), updatedBy: by ? `${by.firstName} ${by.lastName}` : null };
+      return ok(t.tally[cid]);
+    }
+  }
 
   if (area === 'trade' && seg[1] === 'settings' && seg.length === 2) {
     if (method === 'GET') return ok(settingsOf(t, cid));
