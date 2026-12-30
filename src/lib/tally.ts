@@ -174,7 +174,7 @@ export function toTallyXml(vouchers: Voucher[], L: TallyLedgers, opt: XmlOptions
       + `<NARRATION>${esc(v.narration)}</NARRATION><PERSISTEDVIEW>Accounting Voucher View</PERSISTEDVIEW>${lines}</VOUCHER></TALLYMESSAGE>`);
   }
   return '<?xml version="1.0" encoding="UTF-8"?>\n<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA>'
-    + `<REQUESTDESC><REPORTNAME>All Masters</REPORTNAME>${L.company ? `<STATICVARIABLES><SVCURRENTCOMPANY>${esc(L.company)}</SVCURRENTCOMPANY></STATICVARIABLES>` : ''}</REQUESTDESC>`
+    + `<REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME>${L.company ? `<STATICVARIABLES><SVCURRENTCOMPANY>${esc(L.company)}</SVCURRENTCOMPANY></STATICVARIABLES>` : ''}</REQUESTDESC>`
     + `<REQUESTDATA>\n${msgs.join('\n')}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>\n`;
 }
 

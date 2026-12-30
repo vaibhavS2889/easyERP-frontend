@@ -93,3 +93,57 @@ describe('Tally export', () => {
     expect(csv[3]).toMatch(/^2026-12-23,Sales,INV-0001,SO-\d+,Kumar Builders,27AAKCK9012L1Z8,Maharashtra,290.00,26.10,26.10,0.00,342.20,/);
   });
 });
+
+/** Hand-made orders for the cases the demo seed doesn't reach. */
+function order(o: Partial<Order> & Pick<Order, 'kind' | 'number'>): Order {
+  return {
+    id: o.number, status: 'CLOSED', party: { id: 'p', name: 'Party', state: 'Maharashtra', gstin: null }, warehouse: { id: 'w', code: 'MAIN', name: 'Main' },
+    orderDate: '2026-12-01', notes: null, lines: [], subtotal: '0', tax: '0', total: '0', taxSplit: 'INTRA', needsApproval: false, changePending: false,
+    document: null, payments: [], paid: '0', paymentStatus: null, history: [], createdBy: { id: 'u', firstName: 'A', lastName: 'B' }, createdAt: '', updatedAt: '',
+    ...o,
+  } as Order;
+}
+
+describe('Tally export edge cases', () => {
+  const doc = (number: string, subtotal: string, tax: string, total: string, date = '2026-12-10') => ({ number, date, subtotal, tax, total });
+  const pay = (amount: string, date: string, reference: string | null = null) => ({ id: amount + date, amount, date, reference, createdAt: '' });
+
+  it('splits odd paise of GST, adds a round-off line, and every voucher still balances', () => {
+    const v = buildVouchers([
+      order({ kind: 'SALE', number: 'SO-1', document: doc('INV-1', '100.00', '0.01', '100.01') }),
+      order({ kind: 'SALE', number: 'SO-2', document: doc('INV-2', '99.50', '17.91', '117.00') }),
+      order({ kind: 'PURCHASE', number: 'PO-1', taxSplit: 'INTER', document: doc('B-1', '10.10', '1.82', '12.00') }),
+    ], L, '2026-12-01', '2026-12-31');
+    expect(v.every(balanced)).toBe(true);
+    expect(v.find((x) => x.number === 'INV-1')).toMatchObject({ cgst: 1, sgst: 0 });
+    expect(v.find((x) => x.number === 'INV-2')!.entries.at(-1)).toEqual({ ledger: 'Round Off', paise: 41 }); // 117.00 − 99.50 − 17.91 = −0.41: the shortfall is debited
+    expect(v.find((x) => x.number === 'PO-1')!.entries.at(-1)).toEqual({ ledger: 'Round Off', paise: 8 });
+  });
+
+  it('skips cancelled orders, keeps part payments apart, and puts a payment with no bill on account', () => {
+    const v = buildVouchers([
+      order({ kind: 'SALE', number: 'SO-X', status: 'CANCELLED', document: doc('INV-X', '1', '0', '1') }),
+      order({ kind: 'SALE', number: 'SO-3', document: doc('INV-3', '1000.00', '180.00', '1180.00'), payments: [pay('500', '2026-12-11', 'UPI 1'), pay('680', '2027-01-02')] }),
+      order({ kind: 'PURCHASE', number: 'PO-2', status: 'APPROVED', payments: [pay('250', '2026-12-12T10:00:00.000Z')] }),
+    ], L, '2026-12-01', '2026-12-31');
+    expect(v.map((x) => [x.type, x.number, x.total])).toEqual([['Sales', 'INV-3', 118000], ['Receipt', 'SO-3/1', 50000], ['Payment', 'PO-2/1', 25000]]);
+    expect(v[1].entries[1].bill).toEqual({ name: 'INV-3', type: 'Agst Ref' });
+    expect(v[2].entries[0].bill).toEqual({ name: 'PO-2', type: 'On Account' });
+    expect(v[2].date).toBe('2026-12-12');
+  });
+
+  it('writes well-formed XML whatever the names hold, and flags a party that is both customer and vendor', () => {
+    const odd = { id: 'p', name: 'R&D "Steel" <Works> \u2019s', state: 'Gujarat', gstin: null };
+    const v = buildVouchers([
+      order({ kind: 'SALE', number: 'SO-4', party: odd, taxSplit: 'INTER', document: doc('INV/4&5', '10.00', '1.80', '11.80') }),
+      order({ kind: 'PURCHASE', number: 'PO-3', party: odd, document: doc('B<1>', '5.00', '0.90', '5.90') }),
+    ], { ...L, company: 'A & B "Co"' }, '2026-12-01', '2026-12-31');
+    expect(nameClashes(v)).toEqual([odd.name]);
+    const xml = toTallyXml(v, { ...L, company: 'A & B "Co"' }, { partyLedgers: true, accountLedgers: true });
+    expect(xml).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;)/);
+    expect(xml).toContain('<GSTREGISTRATIONTYPE>Unregistered</GSTREGISTRATIONTYPE>');
+    expect(xml).not.toContain('<PARTYGSTIN>');
+    expect(xml).toContain('R&amp;D &quot;Steel&quot; &lt;Works&gt; \u2019s');
+    expect(toDayBookCsv(v)).toContain('"R&D ""Steel"" <Works> \u2019s"');
+  });
+});

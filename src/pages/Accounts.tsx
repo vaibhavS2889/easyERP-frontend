@@ -55,8 +55,8 @@ export default function TallyExport() {
     const orders: Order[] = [];
     const parties: Party[] = [];
     for (const k of kinds) {
-      orders.push(...(await all((p) => api.orders(k, p))));
-      parties.push(...(await all((p) => api.parties(k, p))));
+      orders.push(...(await all((p) => api.orders(k, p), 1000)));
+      parties.push(...(await all((p) => api.parties(k, p), 1000)));
     }
     return { orders, parties };
   }, [can.module.sales, can.module.purchase]);

@@ -142,6 +142,8 @@ test('an invoice shows up in the Tally export and downloads as a Tally file', as
   const xml = await (await import('node:fs/promises')).readFile(await file.path(), 'utf8');
   expect(xml).toContain('<TALLYREQUEST>Import Data</TALLYREQUEST>');
   expect(xml).toContain('<VOUCHERNUMBER>INV-0001</VOUCHERNUMBER>');
+  // The file must parse as XML, or Tally refuses all of it.
+  expect(await page.evaluate((x) => new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror').length, xml)).toBe(0);
   expect(errors).toEqual([]);
 });
 
