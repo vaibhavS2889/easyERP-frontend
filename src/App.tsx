@@ -17,11 +17,12 @@ import Profile from './pages/Profile';
 import Stock from './pages/Stock';
 import Users, { ROLE_LABEL } from './pages/Users';
 import Warehouses from './pages/Warehouses';
+import DataImport from './pages/Import';
 import TallyExport from './pages/Accounts';
 import UnitTransfers, { UnitTransferDetail } from './pages/UnitTransfers';
 import { useUnits } from './pages/shared';
 
-type Need = 'company' | 'owner' | 'inventory' | 'units' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany' | 'tally';
+type Need = 'company' | 'owner' | 'inventory' | 'units' | 'purchase' | 'sales' | 'production' | 'viewUsers' | 'manageCompany' | 'tally' | 'import';
 const NAV: { path: string; label: string; icon: string; group: string; need?: Need }[] = [
   { path: '/companies', label: 'Companies', icon: '🏢', group: 'Platform', need: 'owner' },
   { path: '/', label: 'Dashboard', icon: '◧', group: 'Overview', need: 'company' },
@@ -34,6 +35,7 @@ const NAV: { path: string; label: string; icon: string; group: string; need?: Ne
   { path: '/sales', label: 'Sales', icon: '↗', group: 'Buy & sell', need: 'sales' },
   { path: '/production', label: 'Production', icon: '⚒', group: 'Make', need: 'production' },
   { path: '/accounts/tally', label: 'Tally export', icon: '₹', group: 'Accounts', need: 'tally' },
+  { path: '/import', label: 'Import data', icon: '⇪', group: 'Admin', need: 'import' },
   { path: '/users', label: 'Users', icon: '👥', group: 'Admin', need: 'viewUsers' },
   { path: '/company', label: 'Company settings', icon: '⚙', group: 'Admin', need: 'manageCompany' },
   { path: '/profile', label: 'My profile', icon: '◉', group: 'Admin' },
@@ -56,6 +58,7 @@ function Shell() {
     viewUsers: can.viewUsers,
     manageCompany: can.manageCompany,
     tally: can.manageTrade,
+    import: can.manageInventory,
   };
   const nav = NAV.filter((n) => !n.need || has[n.need]);
   const groups = [...new Set(nav.map((n) => n.group))];
@@ -80,7 +83,7 @@ function Shell() {
           ))}
           {!can.platformOwner && <div className="nav-group">
             <div className="nav-group-label">Planned · not in API yet</div>
-            {PLANNED.filter((p) => !((p.key === 'sales' && can.module.sales) || (p.key === 'purchase' && can.module.purchase))).map((p) => (
+            {PLANNED.filter((p) => !((p.key === 'sales' && can.module.sales) || (p.key === 'purchase' && can.module.purchase) || (p.key === 'import' && can.manageInventory))).map((p) => (
               <NavLink key={p.key} to={`/planned/${p.key}`} className={({ isActive }) => (isActive ? 'nav-item planned active' : 'nav-item planned')}>
                 <span className="nav-icon" aria-hidden>{p.icon}</span>{p.label}
               </NavLink>
@@ -124,6 +127,7 @@ function Shell() {
             <Route path="/production" element={can.module.production ? <ProductionPage /> : <Navigate to="/" replace />} />
             <Route path="/production/:id" element={can.module.production ? <WorkOrderDetail /> : <Navigate to="/" replace />} />
             <Route path="/accounts/tally" element={guard(can.manageTrade, <TallyExport />)} />
+            <Route path="/import" element={guard(can.manageInventory, <DataImport />)} />
             <Route path="/users" element={guard(can.viewUsers, <Users />)} />
             <Route path="/company" element={guard(can.manageCompany, <CompanySettingsPage />)} />
             <Route path="/profile" element={<Profile />} />

@@ -171,3 +171,28 @@ test('Tally ledger names saved by an admin are used by a manager too', async ({ 
   await expect(page.locator('.card', { hasText: 'Tally ledger names' })).toContainText('HDFC Bank');
   expect(errors).toEqual([]);
 });
+
+test('import items from the client’s own Excel, then the same file again changes nothing', async ({ page }) => {
+  const errors = watchErrors(page);
+  await signIn(page, 'admin');
+  await open(page, '/import');
+  await page.getByLabel('Excel (.xlsx) or CSV file').setInputFiles('e2e/fixtures/item-master.xlsx');
+  // The "Item Master" sheet and its header row (under a title) are found without asking.
+  await expect(page.getByRole('combobox', { name: 'Sheet', exact: true })).toHaveValue('1');
+  await expect(page.getByRole('combobox', { name: 'Item code (SKU) *' })).toHaveValue('1');
+  const stats = page.locator('.stats');
+  await expect(stats).toContainText('New2');
+  await expect(stats).toContainText('Problems1');
+  await expect(page.getByText('Cost price "abc" isn\'t a number')).toBeVisible();
+  await page.getByRole('button', { name: 'Import 2 rows' }).click();
+  await expect(page.getByText('2 saved · 1 not saved')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download the rows not saved' }).click();
+  expect((await download).suggestedFilename()).toBe('item-master-problems.csv');
+  await page.getByRole('button', { name: 'Check the file again' }).click();
+  await expect(stats).toContainText('No change2');
+  await expect(page.getByRole('button', { name: 'Nothing to import' })).toBeDisabled();
+  await open(page, '/products');
+  await expect(page.getByText('XL-BRK-01')).toBeVisible();
+  expect(errors).toEqual([]);
+});

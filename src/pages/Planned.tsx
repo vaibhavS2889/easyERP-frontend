@@ -22,6 +22,7 @@ export default function Planned() {
       <PageHeader title={m.label} sub="Planned for Release 1: not in the API yet." />
       <Card>
         <p>{m.what}</p>
+        {m.key === 'import' && can.manageInventory && <p className="note good">Ready now: <Link className="link" to="/import">Import data</Link> takes your own Excel or CSV of items, customers, vendors and opening stock.</p>}
         {m.key === 'accounting' && can.manageTrade && <p className="note good">Ready now: <Link className="link" to="/accounts/tally">Tally export</Link> sends your invoices, bills and payments to Tally.</p>}
         <p className="muted">This screen will come to life once <span className="mono">easyERP-backend</span> adds a <span className="mono">src/modules/{m.key}</span> module. Until then, everything you see elsewhere in the app reads and writes the real API.</p>
         <div className="row gap wrap">

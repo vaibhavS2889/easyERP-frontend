@@ -119,6 +119,17 @@ New on the API for this: `netWeight` and `tolerance` on BOMs, `scrapTolerance` i
 
 Tests: `src/api/__tests__/production.test.ts`.
 
+## Import data (works on the live API too)
+
+Admins and managers open **Admin → Import data** and upload the client's own Excel (.xlsx) or CSV as it is, with no template to copy into. It handles items, customers, vendors and opening stock.
+
+- It finds the right sheet and the header row, even with title rows above it, and matches columns by their usual names ("Part No", "UOM", "GSTIN/UIN", "Particulars", "Closing Stock" and so on). Any column it gets wrong is picked once from a dropdown, and that choice is remembered for the company in this browser.
+- It cleans what people type: Nos and Pcs become pcs, Kgs kg, Mtr m. "₹ 1,23,456.50" becomes a number, MH becomes Maharashtra, and the state is taken from the GSTIN when there is no state column.
+- Every row is compared with what is already in easyERP before anything is saved, and shown as new, changes (old → new), no change, or a problem with the reason. Items are matched by SKU, and parties by GSTIN, else by name. Uploading the same file again later updates only what changed.
+- Opening stock sets the quantity on hand by a stock count (an adjustment), so importing the same file twice changes nothing.
+- Rows that couldn't go in download as a CSV with the reason, to fix and upload again.
+- It uses the existing product, party, warehouse, stock and movement routes, so it needs nothing new from easyERP-backend. Excel files are read in the browser (read-excel-file, loaded only on this page).
+
 ## Tally export (works on the live API too)
 
 **Accounts → Tally export** (admins and managers) turns sales invoices, vendor bills and the money received and paid into vouchers that TallyPrime or Tally.ERP 9 imports (Gateway of Tally → Import → Vouchers). Pick the dates and the voucher types; the page shows every voucher with its Tally entries before you download. **Day book (Excel)** gives the same vouchers as a CSV for the CA.
