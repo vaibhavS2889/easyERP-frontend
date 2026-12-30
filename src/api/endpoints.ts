@@ -90,7 +90,7 @@ export const endpoints = (c: ApiClient) => ({
     c.get<Page<Bom>>('/production/boms', { ...q, isActive: bool(q.isActive) }),
   createBom: (b: BomInput) => c.post<Bom>('/production/boms', b),
   updateBom: (id: string, b: Partial<BomInput>) => c.patch<Bom>(`/production/boms/${id}`, b),
-  workOrders: (q: Paging & { status?: WorkOrderStatus; search?: string; salesOrderId?: string; productId?: string } = {}) =>
+  workOrders: (q: Paging & { status?: WorkOrderStatus; search?: string; salesOrderId?: string; productId?: string; parentWorkOrderId?: string } = {}) =>
     c.get<Page<WorkOrder>>('/production/work-orders', q),
   workOrder: (id: string) => c.get<WorkOrder>(`/production/work-orders/${id}`),
   createWorkOrder: (b: WorkOrderInput) => c.post<WorkOrder>('/production/work-orders', b),

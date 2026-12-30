@@ -135,9 +135,12 @@ export function SubPartsCard({ wo, onMade }: { wo: WorkOrder; onMade: () => void
   const own = boms.data.find((b) => b.id === wo.bom.id);
   if (!own) return null;
   const index = indexBoms(boms.data);
-  // Work orders made for this one count as coming; others for the same part only for what's left over.
-  const children = data.data.wos.filter((w) => w.id !== wo.id && isFor(w.notes, wo.number));
-  const openOf = (pid: string) => data.data!.wos.filter((w) => w.product.id === pid && w.id !== wo.id && isFor(w.notes, wo.number)).reduce((a, w) => a + stillToCome(w), 0);
+  // Work orders made for this one count as coming. A server that links work orders says so with
+  // parentWorkOrder; an older one is read from the "For WO-…" note.
+  const linked = 'parentWorkOrder' in wo;
+  const mineFor = (w: WorkOrder) => w.id !== wo.id && (linked ? w.parentWorkOrder?.id === wo.id : isFor(w.notes, wo.number));
+  const children = data.data.wos.filter(mineFor);
+  const openOf = (pid: string) => children.filter((w) => w.product.id === pid).reduce((a, w) => a + stillToCome(w), 0);
   const stockOf = (pid: string, whId: string) => data.data!.stock.filter((s) => s.product.id === pid && s.warehouse.id === whId).reduce((a, s) => a + n(s.quantity), 0);
   // Only the pieces not issued yet still need parts.
   const left = Math.max(0, n(wo.quantity) - n(wo.issued));
@@ -151,7 +154,7 @@ export function SubPartsCard({ wo, onMade }: { wo: WorkOrder; onMade: () => void
       const due = wo.dueDate ? new Date(Math.max(Date.now(), new Date(wo.dueDate).getTime() - 2 * 86400000)).toISOString().slice(0, 10) : null;
       const made: string[] = [];
       for (const p of toMake) {
-        const w = await api.createWorkOrder({ productId: p.product.id, quantity: String(p.toMake), dueDate: due, notes: forNote(wo.number, wo.product.sku) });
+        const w = await api.createWorkOrder({ productId: p.product.id, quantity: String(p.toMake), dueDate: due, notes: forNote(wo.number, wo.product.sku), ...(linked ? { parentWorkOrderId: wo.id } : {}) });
         made.push(w.number);
       }
       notify(`Created ${made.join(', ')}`);
@@ -189,4 +192,13 @@ export function SubPartsCard({ wo, onMade }: { wo: WorkOrder; onMade: () => void
       <p className="muted small">Parts in {wo.rmWarehouse.name} and work orders already made for {wo.number} count first, so nothing is made twice. Make the parts first: their production entries put them into stock, ready to issue here.</p>
     </Card>
   );
+}
+
+/** "Makes parts for WO-0007 (BRKT-ASSY)", from the server's link or, on an older server, the note. */
+export function ParentLink({ wo }: { wo: WorkOrder }) {
+  const all_ = useLoad(async (a) => (wo.parentWorkOrder !== undefined || !wo.notes?.startsWith('For WO-') ? null : all((q) => a.workOrders(q))), [wo.id]);
+  const parent = wo.parentWorkOrder
+    ?? (() => { const m = wo.notes?.match(/^For (WO-\d+) \(([^)]+)\)/); const x = m && all_.data?.find((w) => w.number === m[1]); return x ? { id: x.id, number: x.number, product: { sku: x.product.sku } } : null; })();
+  if (!parent) return null;
+  return <><dt>Makes parts for</dt><dd><Link className="link mono" to={`/production/${parent.id}`}>{parent.number}</Link> <span className="muted small">{parent.product.sku}</span></dd></>;
 }

@@ -49,6 +49,8 @@ interface DbOutput {
 interface DbWo {
   id: string; companyId: string; number: string; status: WorkOrderStatus; productId: string; bomId: string;
   quantity: number; dueDate: string | null; salesOrderId: string | null; notes: string | null;
+  /** The work order this one makes parts for. */
+  parentId?: string | null;
   /** Pieces material has been issued for, after returns. */
   issued: number;
   /** Copied from the BOM when the work order is made, so later BOM edits don't change it. */
@@ -611,6 +613,22 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       v.done();
     };
     const activeFor = (productId: string, except?: string) => mine.find((b) => b.productId === productId && b.isActive && b.id !== except);
+    /** Following the active BOMs, does a material lead back to the part? Checked whenever the BOM is (or becomes) active. */
+    const refuseLoop = (partId: string, materials: { productId: string }[], except?: string) => {
+      const sku = (id: string) => productRef(db, id).sku;
+      const walk = (pid: string, path: string[], seen: Set<string>): string[] | null => {
+        if (pid === partId) return [...path, sku(pid)];
+        if (seen.has(pid)) return null;
+        seen.add(pid);
+        const sub = mine.find((x) => x.productId === pid && x.isActive && x.id !== except && x.productId !== partId);
+        for (const m of sub?.materials ?? []) { const hit = walk(m.productId, [...path, sku(pid)], seen); if (hit) return hit; }
+        return null;
+      };
+      materials.forEach((m, i) => {
+        const chain = walk(m.productId, [sku(partId)], new Set());
+        if (chain) throw badRequest('Validation failed', { [`materials.${i}.productId`]: [`A part can’t contain itself: ${chain.join(' → ')}`] });
+      });
+    };
     if (method === 'POST' && seg.length === 2) {
       needStaff('manage bills of materials');
       const v = new V(body);
@@ -619,6 +637,7 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       const active = f.isActive ?? true;
       const clash = active && activeFor(f.productId!);
       if (clash) throw conflict(`${productRef(db, f.productId!).sku} already has an active bill of materials (${clash.code}): deactivate it first`);
+      if (active) refuseLoop(f.productId!, f.materials!);
       const at = nowIso();
       const b: DbBom = {
         id: uuid(), companyId: cid, code: nextNumber(p, cid, 'BOM'), productId: f.productId!, materials: f.materials!,
@@ -643,6 +662,7 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
       const active = f.isActive ?? b.isActive;
       const clash = active && activeFor(productId, b.id);
       if (clash) throw conflict(`${productRef(db, productId).sku} already has an active bill of materials (${clash.code}): deactivate it first`);
+      if (active) refuseLoop(productId, f.materials ?? b.materials, b.id);
       b.productId = productId;
       b.isActive = active;
       if (f.materials) b.materials = f.materials;
@@ -679,10 +699,12 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
     const search = v.str('search', { min: 1, max: 200, optional: true });
     const salesOrderId = v.uuid('salesOrderId', true);
     const productId = v.uuid('productId', true);
+    const parentWorkOrderId = v.uuid('parentWorkOrderId', true);
     const pg = v.paging();
     v.done();
     const items = orders
-      .filter((w) => (!status || w.status === status) && (!salesOrderId || w.salesOrderId === salesOrderId) && (!productId || w.productId === productId))
+      .filter((w) => (!status || w.status === status) && (!salesOrderId || w.salesOrderId === salesOrderId) && (!productId || w.productId === productId)
+        && (!parentWorkOrderId || w.parentId === parentWorkOrderId))
       .map(expand)
       .filter((w) => !search || contains(w.number, search) || contains(w.product.sku, search) || contains(w.product.name, search) || contains(w.salesOrder?.number, search) || contains(w.salesOrder?.customer, search))
       .map((w, i) => ({ w, i }))
@@ -702,12 +724,17 @@ export function productionRoutes(db: WithProduction, me: Me, req: Request, seg: 
     const dueDate = v.str('dueDate', { max: 10, optional: true, nullable: true, re: [/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'] });
     const salesOrderId = body.salesOrderId === null || body.salesOrderId === '' ? null : v.uuid('salesOrderId', true);
     const notes = v.str('notes', { max: 1000, optional: true, nullable: true });
+    const parentId = body.parentWorkOrderId === null || body.parentWorkOrderId === '' ? null : v.uuid('parentWorkOrderId', true);
     if (productId) product(productId, 'productId', v);
+    const parent = parentId ? orders.find((w) => w.id === parentId) : undefined;
+    if (parentId && !parent) (v.errors.parentWorkOrderId ??= []).push('Work order not found');
     v.done();
+    if (parent && (parent.status === 'CLOSED' || parent.status === 'CANCELLED')) throw conflict(`${parent.number} is ${parent.status.toLowerCase()}`);
     const b = activeBom(productId!);
     if (!b) throw badRequest('Validation failed', { productId: [`${productRef(db, productId!).sku} has no active bill of materials: add one first`] });
     if (salesOrderId && !saleOf(salesOrderId)) throw notFound('Sales order not found');
     const wo = makeWo(db, p, b, M(quantity!), dueDate || null, salesOrderId ?? null, notes || null, me.id);
+    if (parent) { wo.parentId = parent.id; log(parent, me.id, `${wo.number} made for ${pcs(wo.quantity)} of ${productRef(db, wo.productId).sku}`); }
     return ok(expand(wo), 201);
   }
 
@@ -879,6 +906,8 @@ function expandWo(db: WithProduction, w: DbWo): WorkOrder {
     id: w.id, number: w.number, status: w.status, product: productRef(db, w.productId),
     bom: { id: w.bomId, code: prod(db).boms.find((b) => b.id === w.bomId)?.code ?? '' },
     quantity: F(w.quantity), dueDate: w.dueDate, salesOrder: so ? { id: so.id, number: so.number, customer } : null, notes: w.notes,
+    parentWorkOrder: (() => { const x = w.parentId ? prod(db).workOrders.find((y) => y.id === w.parentId) : undefined; return x ? { id: x.id, number: x.number, product: { sku: productRef(db, x.productId).sku } } : null; })(),
+    children: prod(db).workOrders.filter((y) => y.parentId === w.id).map((y) => ({ id: y.id, number: y.number, status: y.status, product: { sku: productRef(db, y.productId).sku }, quantity: F(y.quantity) })),
     rmWarehouse: whRef(db, w.rmWarehouseId), fgWarehouse: whRef(db, w.fgWarehouseId), rejectWarehouse: whRef(db, w.rejectWarehouseId),
     issued: F(w.issued), toIssue: F(toIssue), returnable: F(Math.max(0, c.returnable)),
     materials: w.materials.map((m) => {

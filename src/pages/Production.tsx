@@ -13,7 +13,7 @@ import { ApiTable, Badge, Card, ErrorNote, Field, Locked, Modal, PageHeader, Tab
 import { fmtDate, fmtDateTime, qty } from '../lib/format';
 import { useDebounced, useLoad, useSession } from '../session';
 import { ProductLink, WarehouseOptions, useCatalog } from './shared';
-import { BomView, LevelsBadge, RevBadge, SubPartsCard, useAllBoms } from './ProductionBom';
+import { BomView, LevelsBadge, ParentLink, RevBadge, SubPartsCard, useAllBoms } from './ProductionBom';
 import { findLoop, indexBoms, revisions } from '../lib/bom';
 
 // ─── Words and colours ───
@@ -644,6 +644,7 @@ export function WorkOrderDetail() {
                 <Meter value={n(wo.produced)} max={n(wo.quantity)} pending={n(wo.pending.good)} /></dd>
               {n(wo.rejectsLeft) > 0 && <><dt>Rejects to post</dt><dd className="text-bad">{pcs(wo.rejectsLeft)} <span className="muted small">rejected at the steps; they go to {wo.rejectWarehouse.code} with the next production entry</span></dd></>}
               <dt>Material for</dt><dd>{pcs(wo.issued)} issued{n(wo.toIssue) > 0 && <span className="muted"> · {qty(wo.toIssue)} to go</span>}</dd>
+              <ParentLink wo={wo} />
               <dt>For</dt><dd>{wo.salesOrder ? <Link className="link" to={`/sales/${wo.salesOrder.id}`}>{wo.salesOrder.number} · {wo.salesOrder.customer}</Link> : 'Stock'}</dd>
               <dt>Recipe</dt><dd><Link className="link mono" to="/production?tab=boms">{wo.bom.code}</Link></dd>
               <dt>Stores</dt><dd className="small">Material from {wo.rmWarehouse.code} · parts to {wo.fgWarehouse.code} · rejects to {wo.rejectWarehouse.code}</dd>

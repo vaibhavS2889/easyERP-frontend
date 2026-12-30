@@ -469,6 +469,10 @@ export interface WorkOrder {
   dueDate: string | null;
   salesOrder: { id: string; number: string; customer: string } | null;
   notes: string | null;
+  /** The work order this one makes parts for. Absent when the server doesn't link work orders. */
+  parentWorkOrder?: { id: string; number: string; product: { sku: string } } | null;
+  /** Work orders made for this one's in-house parts (direct children). */
+  children?: { id: string; number: string; status: WorkOrderStatus; product: { sku: string }; quantity: string }[];
   rmWarehouse: WarehouseRef;
   fgWarehouse: WarehouseRef;
   rejectWarehouse: WarehouseRef;
@@ -499,7 +503,7 @@ export interface WorkOrder {
   createdAt: string;
   updatedAt: string;
 }
-export interface WorkOrderInput { productId: string; quantity: string; dueDate?: string | null; salesOrderId?: string | null; notes?: string | null }
+export interface WorkOrderInput { productId: string; quantity: string; dueDate?: string | null; salesOrderId?: string | null; notes?: string | null; parentWorkOrderId?: string | null }
 
 export interface ProductionSettings {
   /** Production entries wait for a manager or admin before stock moves. */

@@ -108,4 +108,32 @@ describe('Multi-level bills of materials', () => {
     const again = buildBomPlan(dataRows(grid.filter((r) => r[0] !== 'STAY-MTG'), h), m, { products, boms: await all((q) => admin.boms(q)) });
     expect(again.find((r) => r.label.startsWith('BRKT-ASSY'))).toMatchObject({ action: 'same', notes: ['Assembly: GUSSET-IN-R, STAY-MTG are made in-house'] });
   });
+
+  it('the server refuses a loop too, and links work orders made for an assembly', async () => {
+    const now = await all((q) => admin.boms(q));
+    const gusset = now.find((b) => b.product.sku === 'GUSSET-IN-R' && b.isActive)!;
+    const a = now.find((b) => b.product.sku === 'BRKT-ASSY' && b.isActive)!;
+    const loop = await admin.updateBom(gusset.id, { materials: [{ productId: a.product.id, quantity: '1' }] }).catch((e) => e);
+    expect(loop.status).toBe(400);
+    expect(loop.fieldErrors['materials.0.productId'][0]).toBe('A part can’t contain itself: GUSSET-IN-R → BRKT-ASSY → GUSSET-IN-R');
+    // An inactive copy is allowed (a draft revision), but activating it is checked.
+    const draft = await admin.createBom({
+      productId: gusset.product.id, materials: [{ productId: a.product.id, quantity: '1' }], operations: [],
+      rmWarehouseId: gusset.rmWarehouse.id, fgWarehouseId: gusset.fgWarehouse.id, rejectWarehouseId: gusset.rejectWarehouse.id, isActive: false,
+    });
+    await admin.updateBom(gusset.id, { isActive: false });
+    expect((await admin.updateBom(draft.id, { isActive: true }).catch((e) => e)).status).toBe(400);
+    await admin.updateBom(gusset.id, { isActive: true });
+
+    const parent = await admin.createWorkOrder({ productId: a.product.id, quantity: '5' });
+    expect(parent).toMatchObject({ parentWorkOrder: null, children: [] });
+    const child = await admin.createWorkOrder({ productId: gusset.product.id, quantity: '10', parentWorkOrderId: parent.id, notes: forNote(parent.number, 'BRKT-ASSY') });
+    expect(child.parentWorkOrder).toEqual({ id: parent.id, number: parent.number, product: { sku: 'BRKT-ASSY' } });
+    expect((await admin.workOrder(parent.id)).children).toEqual([{ id: child.id, number: child.number, status: 'DRAFT', product: { sku: 'GUSSET-IN-R' }, quantity: '10' }]);
+    expect((await admin.workOrders({ parentWorkOrderId: parent.id })).items.map((w) => w.number)).toEqual([child.number]);
+    const missing = await admin.createWorkOrder({ productId: gusset.product.id, quantity: '1', parentWorkOrderId: '00000000-0000-4000-8000-000000000000' }).catch((e) => e);
+    expect(missing.fieldErrors.parentWorkOrderId).toEqual(['Work order not found']);
+    await admin.workOrderAction(parent.id, 'cancel', { note: 'Test' });
+    expect((await admin.createWorkOrder({ productId: gusset.product.id, quantity: '1', parentWorkOrderId: parent.id }).catch((e) => e)).message).toBe(`${parent.number} is cancelled`);
+  });
 });

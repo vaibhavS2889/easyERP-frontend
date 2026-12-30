@@ -229,6 +229,8 @@ test('an assembly shows its tree, makes work orders for its in-house parts, and 
   await expect(parts).toContainText('Work orders for these parts');
   await expect(parts.getByRole('link', { name: /^WO-/ })).toHaveCount(1);
   await expect(parts.getByRole('row', { name: /GUSSET-IN-R/ })).toContainText('✓');
+  await parts.getByRole('link', { name: /^WO-/ }).click();
+  await expect(page.locator('.kv-grid').first()).toContainText('Makes parts for');
   await expect(parts.getByRole('button', { name: /Make .* for these/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
