@@ -163,7 +163,7 @@ export default function DataImport() {
           <input type="file" accept=".xlsx,.csv,.tsv,.txt,.xls" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }} />
         </Field>
         {book && <p className="small">Reading <strong>{book.name}</strong>. Pick it again after changing it in Excel.</p>}
-        {book && <div className="row gap wrap" style={{ alignItems: 'flex-end' }}>
+        {book && <div className="row gap wrap" style={{ alignItems: 'flex-start' }}>
           {book.sheets.length > 1 && <Field label="Sheet">
             <select value={sheetIx} onChange={(e) => void start(target, book, Number(e.target.value))}>
               {book.sheets.map((s, i) => <option key={i} value={i}>{s.sheet} · {s.data.length} rows</option>)}
